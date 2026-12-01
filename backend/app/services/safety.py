@@ -89,7 +89,8 @@ def rank(routes, preference, detour, minimum=.5):
     ordered = sorted(eligible, key=lambda r: (-utility(r, preference), r["distance_m"], r["id"]))
     if len(ordered) == 1:
         ordered[0]["labels"].append("Only route within detour limit" if len(routes) > 1 else "Only walking route available")
-    shortest["labels"].append("Shortest walking route")
+    shortest["labels"].append("Shortest of returned routes" if shortest.get("routing_source") == "Valhalla"
+                              else "Shortest walking route")
     if comparable:
         if max(observed.values()) - min(observed.values()) > .01:
             max(eligible, key=lambda r: (utility(r, 1), -r["distance_m"]))["labels"].append("Safety-prioritised route")

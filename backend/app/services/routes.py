@@ -10,6 +10,7 @@ from ..validation import ApiError, distance
 from . import demo, providers
 from .local_network import local_candidates
 from .mapping import Corridor, facilities_near, historical, project
+from .route_context import melbourne_context, melbourne_sources, neighbourhood, police_context, police_records
 from .safety import indicator, rank, score
 
 
@@ -51,18 +52,26 @@ def live_candidates(start, end, departure, preferences):
     for i, candidate in enumerate(candidates[1:]):
         points = list(candidate["geometry"]["coordinates"])
         corridor_points = corridor_points + (points[::-1] if i % 2 == 0 else points)
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        osm = executor.submit(in_context, app, providers.overpass, corridor_points)
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        osm = executor.submit(in_context, app, providers.overpass_corridor, corridor_points)
         forecast = executor.submit(in_context, app, providers.weather, mid, departure)
+        counts = executor.submit(in_context, app, melbourne_sources, mid)
+        reports = executor.submit(in_context, app, police_records, corridor_points)
         mapped = osm.result()
         weather = forecast.result()
-    corridor = Corridor(mapped[0], mid, mapped[1], mapped[2]) if mapped is not None else None
+        footfall = counts.result()
+        incidents = reports.result()
+    corridor = Corridor(mapped[0], mid, mapped[1], mapped[2], observed_at=mapped[3]) if mapped is not None else None
     for route in candidates:
         points = route["geometry"]["coordinates"]
         evidence, segments, lamps = corridor.analyse(points) if corridor is not None else ({}, [], [])
         evidence["weather"] = weather or indicator("weather", explanation="The weather service is unavailable.")
+        sensor_counts = next((context for rows in footfall or [] if (context := melbourne_context(points, rows))), None)
         route.update(evidence=evidence, segments=segments, lamps=lamps,
-                     facilities=facilities_near(mapped[0], points) if mapped is not None else [])
+                     facilities=facilities_near(mapped[0], points) if mapped is not None else [],
+                     route_context=dict(osm=neighbourhood(mapped[0], points, *mapped[1:]) if mapped is not None else None,
+                                        footfall=sensor_counts,
+                                        incident_reports=police_context(points, incidents)))
         if corridor is None:
             route["segments"] = [dict(coordinates=points, lighting="unknown", coverage=False, length_m=route["distance_m"])]
             route["evidence"]["lighting"] = indicator("lighting", unknown_m=round(route["distance_m"]),
@@ -73,6 +82,7 @@ def live_candidates(start, end, departure, preferences):
         if history:
             route["evidence"]["incidents"] = history
         if local:
+            route["routing_source"] = "Local pedestrian network"
             local_evidence = route.pop("local_evidence")
             local_segments = route.pop("local_segments")
             if corridor is None or local_evidence["lighting"]["coverage"] >= route["evidence"]["lighting"]["coverage"]:
@@ -116,7 +126,7 @@ def analyse(origin, destination, preferences, departure):
         if lighting.get("unlit_m", 0):
             warnings.append(f'{lighting["unlit_m"]} m of this route have mapped unlit tags.')
         if measurements["indicators"][1]["score"] is None:
-            warnings.append("Historical incident data is unavailable for this corridor.")
+            warnings.append("Verified street-level incident data is unavailable for scoring.")
         if night:
             warnings.append("Night analysis uses mapped lighting. Lighting may change or be out of service.")
         if strategy == "graph_weighted" and len(candidates) == 1:

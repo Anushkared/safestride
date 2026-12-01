@@ -12,8 +12,8 @@ def main():
     checks = [
         ("Nominatim", lambda: providers.geocode(query="Cubbon Park, Bengaluru"), lambda data: bool(data)),
         ("Open-Meteo", lambda: providers.weather(START, None), lambda data: data["score"] is not None),
-        ("Overpass", lambda: providers.overpass([START], 250, False), lambda data: isinstance(data[0], list)),
-        ("OpenRouteService foot-walking", lambda: providers.directions(START, END), lambda data: bool(data)),
+        ("OpenStreetMap corridor", lambda: providers.overpass_corridor([START, END]), lambda data: bool(data[0])),
+        ("Pedestrian routing", lambda: providers.directions(START, END), lambda data: bool(data)),
     ]
     failed = False
     with app.app_context():

@@ -72,7 +72,7 @@ def test_community_reporting_and_demo_isolation(app, client, mutation):
     result = app.test_cli_runner().invoke(args=["moderate-report",str(item.json["data"]["id"]),"verified"])
     assert result.exit_code == 0
     assert len(app.test_client().get("/api/reports").json["data"]) == 1
-    app.config["DEMO_MODE"] = False
+    app.config.update(DEMO_MODE=False, VALHALLA_URL="", ORS_API_KEY="")
     assert client.get("/api/reports").json["data"] == []
     assert client.get("/api/health").json["data"]["demo_places"] == []
     assert client.post("/api/routes",json=trip(),headers=mutation).json["error"]["code"] == "ROUTING_SETUP"
@@ -121,10 +121,10 @@ def test_configured_pedestrian_network_uses_tags_and_access(app, client, mutatio
         segment([midpoint,end], {"highway":"steps","lit":"no"}),
         segment([start,end], {"highway":"footway","access":"private"}),
     ])))
-    app.config.update(DEMO_MODE=False, LOCAL_NETWORK_GEOJSON=str(file))
+    app.config.update(DEMO_MODE=False, LOCAL_NETWORK_GEOJSON=str(file), VALHALLA_URL="", ORS_API_KEY="")
     def offline(*args, **kwargs):
         raise ApiError("PROVIDER_UNAVAILABLE", "Provider unavailable", 503)
-    monkeypatch.setattr(providers, "overpass", offline)
+    monkeypatch.setattr(providers, "overpass_corridor", offline)
     monkeypatch.setattr(providers, "weather", offline)
     payload = dict(origin=PLACES[0], destination=dict(name="End", coordinates=end))
     data = client.post("/api/routes", json=payload, headers=mutation).json["data"]
@@ -148,7 +148,7 @@ def test_ors_adapter_uses_foot_walking_and_keeps_returned_geometry(app, monkeypa
     monkeypatch.setattr(providers,"fetch",fetch)
     with app.app_context():
         output = providers.directions(PLACES[0]["coordinates"],PLACES[1]["coordinates"])
-    assert output == [dict(geometry=feature["geometry"],distance_m=1450,duration_s=1100)]
+    assert output == [dict(geometry=feature["geometry"],distance_m=1450,duration_s=1100,routing_source="OpenRouteService")]
     assert all(call[1].endswith("/v2/directions/foot-walking/geojson") and call[2]["private"] for call in calls)
     assert calls[0][2]["json"]["preference"] == "shortest"
     assert calls[1][2]["json"]["alternative_routes"]["target_count"] == 3
@@ -157,13 +157,61 @@ def test_ors_adapter_uses_foot_walking_and_keeps_returned_geometry(app, monkeypa
 def test_overpass_batches_corridor_and_returns_facility_centres(app, monkeypatch):
     items = [dict(type="way", id=1, tags=dict(amenity="hospital"), center=dict(lat=12.97,lon=77.59))]
     def fetch(provider, url, **kwargs):
-        query = kwargs["data"]["data"]
+        query = kwargs["params"]["data"]
         assert provider == "Overpass"
         assert ');out geom;(nwr["amenity"' in query
         assert query.endswith(");out center;")
-        assert query.count("12.9773,77.5918,12.9785,77.6042") == 5
-        return {"elements":items}, "2026-01-01T00:00:00Z", False
+        assert query.count("12.9773,77.5918,12.9785,77.6042") == 7
+        assert 'nwr["shop"]' in query and 'nwr["building"~' in query
+        return {"elements":items, "osm3s":{"timestamp_osm_base":"2026-12-01T06:00:00Z"}}, "2026-12-01T06:15:00Z", False
     monkeypatch.setattr(providers,"fetch",fetch)
     with app.app_context():
-        assert providers.overpass([p["coordinates"] for p in PLACES[:2]])[0] == items
+        result = providers.overpass_corridor([p["coordinates"] for p in PLACES[:2]])
+        assert result[0] == items and result[3] == "2026-12-01T06:00:00Z"
+
+
+def test_live_valhalla_and_osm_context_does_not_add_scoring_weight(app, client, mutation, monkeypatch):
+    points = [p["coordinates"] for p in PLACES[:2]]
+    app.config.update(DEMO_MODE=False, ORS_API_KEY="")
+    geometry = {"type":"LineString", "coordinates":points}
+    record = dict(type="node", id=2, lon=points[0][0], lat=points[0][1], tags=dict(shop="bakery"))
+    def fetch(provider, url, **kwargs):
+        if provider == "Valhalla":
+            query = json.loads(kwargs["params"]["json"])
+            assert query["costing"] == "pedestrian"
+            assert query["shape_format"] == "geojson"
+            return {"routes":[dict(geometry=geometry,distance=1500,duration=1000)]}, "2026-12-01T06:15:00Z", False
+        if provider == "Overpass":
+            return {"elements":[record], "osm3s":{"timestamp_osm_base":"2026-12-01T06:00:00Z"}}, "2026-12-01T06:15:00Z", False
+        raise ApiError("PROVIDER_UNAVAILABLE","Unavailable",503)
+    monkeypatch.setattr(providers,"fetch",fetch)
+    response = client.post("/api/routes",json=trip(),headers=mutation)
+    route = response.json["data"]["routes"][0]
+    assert route["geometry"] == geometry and route["routing_source"] == "Valhalla"
+    assert route["route_context"]["osm"]["shops"] == 1
+    assert route["route_context"]["footfall"] is None
+    assert "Shortest of returned routes" in route["labels"]
+    assert route["observed_score"] is None and route["confidence"] == 0
+
+
+def test_footfall_rejects_old_and_deduplicates_minute_readings(app, monkeypatch):
+    from datetime import datetime
+    from app.services import route_context
+    app.config["MELBOURNE_FOOTFALL"] = True
+    monkeypatch.setattr(route_context, "utc", lambda: datetime(2026, 12, 1, 11))
+    position = {"lon":144.96,"lat":-37.81}
+    def fetch(provider, url, **kwargs):
+        if url == route_context.MELBOURNE_SENSORS:
+            return {"results":[{"location_id":8,"location":position}]}, "2026-12-01T11:00:00Z", False
+        def reading(stamp, count):
+            return dict(location_id=8,sensing_datetime=stamp,total_of_directions=count)
+        return {"results":[reading("2026-12-01T10:50:00Z",21), reading("2026-12-01T10:50:00Z",21),
+                           reading("2026-12-01T08:00:00Z",99)]}, "2026-12-01T11:00:00Z", False
+    monkeypatch.setattr(route_context,"fetch",fetch)
+    with app.app_context():
+        result = route_context.melbourne_minutes([144.96,-37.81])
+    assert len(result[0]["results"]) == 2
+    summary = route_context.melbourne_context([[144.96,-37.81],[144.961,-37.81]], result)
+    assert summary["interval"] == "minute"
+    assert [item["count"] for item in summary["sensors"]] == [21]
 

@@ -7,8 +7,11 @@ import MapView from './MapView';
 import {api, coordinatesFromText, geolocate, km, kolkataDeparture, mins, percent, pointParams, routeSummary, shareText} from './services';
 
 const names = {origin:'Starting point', destination:'Destination'};
-const other = key => key === 'origin' ? 'destination' : 'origin';
 const settingsOf = ({night_mode, safety_preference, max_detour}) => ({night_mode, safety_preference, max_detour});
+const bengaluru = {
+  origin:{name:'Kasturba Road, Bengaluru', coordinates:[77.5981, 12.9758]},
+  destination:{name:'Mahatma Gandhi Road, Bengaluru', coordinates:[77.602, 12.9766]},
+};
 
 function LocationField({field, text, chosen, change, choose, pick, picking, onSearch, disabled}) {
   const [choices, setChoices] = useState(null);
@@ -61,7 +64,7 @@ function LocationField({field, text, chosen, change, choose, pick, picking, onSe
 }
 
 function RouteCard({route, index, active, onSelect, onDetail, onSave, onShare}) {
-  const title = route.labels.find(label => label === 'Safety-prioritised route' || label === 'Shortest walking route' || label === 'Balanced route') || 'Walking alternative';
+  const title = route.labels.find(label => ['Safety-prioritised route','Shortest walking route','Shortest of returned routes','Balanced route'].includes(label)) || 'Walking alternative';
   const extra = route.additional_time_s ? (route.additional_time_s > 0 ? '+' : '−') + mins(Math.abs(route.additional_time_s)) : 'Walking baseline';
   return <article className={'route-card' + (active ? ' chosen' : '')}>
     <button className="route-selection" type="button" aria-pressed={active} onClick={onSelect}>
@@ -260,7 +263,9 @@ export default function Dashboard() {
             <button type="button" className="text-button location-use" onClick={useCurrent} disabled={locating}><LocateFixed size={16}/>{locating ? 'Getting location…' : 'Use my current location'}</button>
             <button type="button" className="swap-button" aria-label="Swap starting point and destination" onClick={swap}><ArrowDownUp size={17}/></button>
           </div>
-          <div className="planner-help">{mode === 'demo' ? 'Demo places: Juniper Library, Cedar Metro and Aster Commons.' : 'Submit a place search or enter latitude, longitude.'}</div>
+          <div className="planner-help">{mode === 'demo' ? 'Demo places: Juniper Library, Cedar Metro and Aster Commons.' : 'Submit a place search or enter latitude, longitude.'}
+            {mode === 'real' && <button type="button" className="text-button" disabled={busy} onClick={() => applyHistory(bengaluru)}>Try a Bengaluru walk</button>}
+          </div>
           {history.length > 0 && <details className="simple-details"><summary>Recent journeys</summary>{history.slice(0,5).map(trip =>
             <button className="text-button history-link" type="button" key={trip.id} onClick={() => applyHistory(trip)}>{trip.origin.name} → {trip.destination.name}</button>)}</details>}
           <div className="night-card"><span className="night-icon"><MoonStar size={19}/></span><div><strong>Night Safety Mode</strong><small>Prioritise mapped lighting</small></div>

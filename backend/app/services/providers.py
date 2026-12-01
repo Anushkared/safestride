@@ -4,25 +4,29 @@ import threading
 import time
 from datetime import timedelta
 from math import isfinite
+from urllib.parse import urlencode
 
 import requests
 from flask import current_app
 from sqlalchemy.dialects.sqlite import insert
 
 from ..models import ApiCache, db, iso, utc
-from ..validation import ApiError, distance
+from ..validation import ApiError, distance, instant
 from .safety import indicator
 
-_locks = {name: threading.Lock() for name in ("Nominatim", "Overpass", "OpenRouteService", "Open-Meteo")}
+_interval = {"Nominatim": 1.1, "Overpass": 1.1, "OpenRouteService": .5, "Open-Meteo": .2,
+             "Valhalla": 1.1, "Melbourne Open Data": 1.1, "Police UK": 1.1}
+_locks = {name: threading.Lock() for name in _interval}
 _next = {name: 0 for name in _locks}
-_interval = {"Nominatim": 1.1, "Overpass": 1, "OpenRouteService": .5, "Open-Meteo": .2}
+_single_attempt = {"Nominatim", "Valhalla", "Overpass", "Melbourne Open Data", "Police UK"}
 
 
 def fetch(provider, url, *, ttl, allow_stale=True, method="GET", private=False, volatile=False, **kwargs):
     config = current_app.config
     key = hashlib.sha256(json.dumps([provider, url, method, kwargs], sort_keys=True).encode()).hexdigest()
     caching = config["CACHE_ENABLED"] and not private
-    with _locks[provider]:
+    # Both routers use the same bounded memory cache.
+    with (_locks["Valhalla"] if volatile else _locks[provider]):
         now = utc()
         memory = current_app.extensions["walking_provider_cache"] if volatile and config["CACHE_ENABLED"] else None
         if memory is not None:
@@ -38,7 +42,7 @@ def fetch(provider, url, *, ttl, allow_stale=True, method="GET", private=False, 
             return cached.response_data, iso(cached.retrieved_at), False
         if caching:
             db.session.rollback()  # Release SQLite read transactions before provider I/O.
-        for attempt in range(1 if provider == "Nominatim" else 2):
+        for attempt in range(1 if provider in _single_attempt else 2):
             delay = _next[provider] - time.monotonic()
             if delay > 0:
                 time.sleep(delay)
@@ -50,6 +54,8 @@ def fetch(provider, url, *, ttl, allow_stale=True, method="GET", private=False, 
                     if code in (2009, 2010):
                         raise ApiError("ROUTE_NOT_FOUND", "The pedestrian provider could not connect these points.", 422)
                     raise ApiError("PROVIDER_REJECTED", "The walking provider rejected this route request.", 502)
+                if provider == "Valhalla" and response.status_code == 400 and response.json().get("error_code") in (170, 171, 442):
+                    raise ApiError("ROUTE_NOT_FOUND", "The pedestrian provider could not connect these points.", 422)
                 response.raise_for_status()
                 payload = response.json()
                 if provider == "Overpass" and payload.get("remark"):
@@ -71,9 +77,9 @@ def fetch(provider, url, *, ttl, allow_stale=True, method="GET", private=False, 
                 return result
             except (requests.RequestException, ValueError, AttributeError):
                 response_status = getattr(locals().get("response"), "status_code", None)
-                if response_status in (400, 401, 403, 404, 429):
+                if response_status in (400, 401, 403, 404, 406, 429):
                     break
-                if attempt == 0 and provider != "Nominatim":
+                if attempt == 0 and provider not in _single_attempt:
                     time.sleep(.35)
         if backup and allow_stale:
             return backup
@@ -104,10 +110,23 @@ def geocode(query=None, point=None, india=True):
 
 def directions(start, end):
     config = current_app.config
-    if not config["ORS_API_KEY"]:
-        raise ApiError("ROUTING_SETUP", "Add an OpenRouteService key for live walking routes.", 503)
     if distance(start, end) > 35_000:
         raise ApiError("OUTSIDE_RANGE", "Choose points within 35 km for a walking analysis.", 422)
+    if config["ORS_API_KEY"]:
+        try:
+            found = ors_directions(start, end)
+            if found or not config["VALHALLA_URL"]:
+                return found
+        except ApiError as error:
+            if not config["VALHALLA_URL"] or error.code == "ROUTE_NOT_FOUND":
+                raise
+    if config["VALHALLA_URL"]:
+        return valhalla_directions(start, end)
+    raise ApiError("ROUTING_SETUP", "Configure a pedestrian routing provider.", 503)
+
+
+def ors_directions(start, end):
+    config = current_app.config
     request_body = {"coordinates": [start, end], "instructions": False, "preference": "shortest"}
     options = dict(ttl=120, method="POST", private=True, volatile=True, allow_stale=False,
                    headers={"Authorization": config["ORS_API_KEY"]})
@@ -121,12 +140,27 @@ def directions(start, end):
     except ApiError:
         pass
     return [dict(geometry=item["geometry"], distance_m=item["properties"]["summary"]["distance"],
+                 routing_source="OpenRouteService",
                  duration_s=item["properties"]["summary"]["duration"])
             for item in features if item.get("geometry", {}).get("type") == "LineString"
             and item.get("properties", {}).get("summary", {}).get("distance", 0) > 0]
 
 
-def overpass(points, radius=250, ways=True):
+def valhalla_directions(start, end):
+    config = current_app.config
+    options = dict(locations=[dict(lon=lon, lat=lat) for lon, lat in (start, end)], costing="pedestrian",
+                   format="osrm", shape_format="geojson", directions_type="none", alternates=2)
+    payload, _, _ = fetch("Valhalla", config["VALHALLA_URL"], ttl=120, private=True, volatile=True,
+                          allow_stale=False, params={"json": json.dumps(options, separators=(",", ":"))},
+                          headers={"X-Client-Id": config["ROUTING_CLIENT_ID"],
+                                   "User-Agent": config["GEOCODING_USER_AGENT"]})
+    return [dict(geometry=item["geometry"], distance_m=item["distance"], duration_s=item["duration"],
+                 routing_source="Valhalla")
+            for item in payload.get("routes", []) if isinstance(item.get("geometry"), dict)
+            and item["geometry"].get("type") == "LineString" and item.get("distance", 0) > 0]
+
+
+def overpass_query(points, radius=250, ways=True, context=True):
     from shapely.geometry import LineString
 
     if len(points) > 1:
@@ -139,11 +173,50 @@ def overpass(points, radius=250, ways=True):
     if ways:
         query += f'(way["highway"]{near};node["highway"="street_lamp"]{near};node["highway"="crossing"]{near};);out geom;'
     query += f'(nwr["amenity"~"^(hospital|clinic|police)$"]{near};nwr["healthcare"~"^(hospital|clinic)$"]{near};);out center;'
+    if ways and context:
+        neighbourhood = near.replace(f"(around:{radius},", "(around:80,", 1)
+        query += (f'(nwr["shop"]["shop"!~"^(no|vacant|closed)$"]{neighbourhood};'
+                  f'nwr["building"~"^(house|detached|semidetached_house|terrace|residential|apartments|bungalow|dormitory)$"]{neighbourhood};);out center;')
+    return query
+
+
+def osm_snapshot(query, private=False, point=None):
     config = current_app.config
-    data, stamp, stale = fetch("Overpass", config["OVERPASS_URL"], ttl=86400, method="POST",
-                               data={"data": query}, private=not ways, headers={"Accept": "application/json",
-                               "User-Agent": config["GEOCODING_USER_AGENT"] or "SafeStride/1.0"})
+    options = {"data": query}
+    small = len(urlencode(options)) < 6200
+    transport = dict(params=options) if small else dict(method="POST", data=options)
+    in_india = point and 68 <= point[0] <= 98 and 6 <= point[1] <= 38
+    regional = config["OVERPASS_INDIA_URL"] if in_india else None
+    urls = dict.fromkeys(filter(None, (regional, config["OVERPASS_URL"], config["OVERPASS_FALLBACK_URL"])))
+    cached = None
+    for url in urls:
+        try:
+            result = fetch("Overpass", url, ttl=1800, private=private, **transport,
+                           headers={"Accept": "application/json", "User-Agent": config["GEOCODING_USER_AGENT"]})
+            if not result[2]:
+                return result
+            cached = cached or result
+        except ApiError:
+            continue
+    if cached:
+        return cached
+    raise ApiError("PROVIDER_UNAVAILABLE", "OpenStreetMap corridor data is temporarily unavailable.", 503)
+
+
+def overpass(points, radius=250, ways=True):
+    data, stamp, stale = osm_snapshot(overpass_query(points, radius, ways), private=not ways, point=points[0])
     return data.get("elements", []), stamp, stale
+
+
+def overpass_corridor(points):
+    data, stamp, stale = osm_snapshot(overpass_query(points), point=points[0])
+    observed = data.get("osm3s", {}).get("timestamp_osm_base")
+    if observed:
+        try:
+            stale = stale or utc() - instant(observed) > timedelta(days=2)
+        except ApiError:
+            observed = None
+    return data.get("elements", []), stamp, stale, observed
 
 
 def weather(point, departure):

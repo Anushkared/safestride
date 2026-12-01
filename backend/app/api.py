@@ -266,6 +266,9 @@ def sources():
     return ok(dict(mode=mode(), sources=[
         dict(name="OpenStreetMap", purpose="Map, geocoding and mapped indicators", url="https://www.openstreetmap.org/copyright"),
         dict(name="OpenRouteService", purpose="Live walking geometry", url="https://playground.heigit.org/"),
+        dict(name="Valhalla", purpose="OpenStreetMap pedestrian routing", url="https://valhalla.github.io/valhalla/api/route/api-reference/"),
+        dict(name="City of Melbourne", purpose="Published hourly footfall at participating sensors", url="https://data.melbourne.vic.gov.au/explore/dataset/pedestrian-counting-system-monthly-counts-per-hour/"),
+        dict(name="Police UK", purpose="Monthly anonymised incident counts in supported areas", url="https://data.police.uk/about/"),
         dict(name="Open-Meteo", purpose="Live modelled weather", url="https://open-meteo.com/en/docs"),
     ] if mode() == "real" else [dict(name="SafeStride synthetic fixture", purpose="Illustrative walking graph and evidence")]))
 

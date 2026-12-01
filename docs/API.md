@@ -21,5 +21,7 @@ Requests use `/api` with JSON. Browser mutations send `X-SafeStride-Request: 1` 
 
 A place is `{"name":"Juniper Library","coordinates":[77.5918,12.9773]}`. All coordinate pairs use `[longitude, latitude]`. A route request sends `origin` and `destination` places, optionally `departure` as a timezone-aware ISO instant in the next six days, and optional `preferences` such as `{"night_mode":true,"safety_preference":0.8,"max_detour":30}`. Preferences also accept `theme` (light or dark), `map_theme` (standard or muted), `history_enabled` Boolean and `trusted_contact` display label.
 
+Real routes also return `routing_source` and `route_context`. Its `osm`, `footfall` and `incident_reports` entries are independently nullable and include source and retrieval timestamps when present. Shop and residential building counts, published hourly footfall and monthly anonymised report totals are informational and do not affect the safety score.
+
 Route responses contain ordered `routes`, common evidence `comparison` with shared factor keys and scores, `strategy`, `mode` and `eligible_count`. Each route includes its stable geometry ID, GeoJSON LineString, walking metres/kilometres/seconds, additional distance/time, classification, favourable indicators, warnings, facility proximity, sources, and timestamp. `observed_score` and `ranking_score` are 0–100 or null. `confidence` and `data_coverage` are 0–1. Each factor has separate weight, effective weight, coverage, reliability, timestamps, type, source and explanation.
 

@@ -73,11 +73,12 @@ def infrastructure(tags):
 
 
 class Corridor:
-    def __init__(self, elements, center, stamp, stale):
+    def __init__(self, elements, center, stamp, stale, observed_at=None):
         self.elements = elements
         self.project = project(center[1])
         self.stamp = stamp
         self.stale = stale
+        self.observed_at = observed_at
         ways = []
         self.tags = []
         self.lamps = []
@@ -100,7 +101,7 @@ class Corridor:
 
     def mapped(self, key, value, coverage, reliability, explanation, proxy=False, **details):
         return indicator(key, value, coverage, reliability * (.6 if self.stale else 1), "OpenStreetMap via Overpass",
-                         "estimated_proxy" if proxy else "mapped_data", retrieved_at=self.stamp,
+                         "estimated_proxy" if proxy else "mapped_data", retrieved_at=self.stamp, observed_at=self.observed_at,
                          status="stale" if self.stale else "estimated" if proxy else None, explanation=explanation, **details)
 
     def analyse(self, coords):

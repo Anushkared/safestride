@@ -50,9 +50,17 @@ Open [SafeStride](http://127.0.0.1:5173). Flask serves the API on port 5000 and 
 
 ## Live data
 
-Set `DEMO_MODE=false`, add a backend-only `ORS_API_KEY` from the [HeiGIT account portal](https://account.heigit.org/), and set an identifying `GEOCODING_USER_AGENT` for Nominatim, such as `SafeStride/1.0 (maps@example.org)` with your own contact address. Restart Flask. You can still enter coordinates or pick points if geocoding is unavailable. A curated local pedestrian network can be configured through `LOCAL_NETWORK_GEOJSON` and takes precedence within its connected coverage. An unsuitable local path falls back to OpenRouteService candidate ranking.
+Set `DEMO_MODE=false` and restart Flask. In **Explore routes**, select **Try a Bengaluru walk** for a public example, or search, enter coordinates or pick two map points. Live walking works through Valhalla's pedestrian profile without an API key for light local testing. A configured `ORS_API_KEY` selects OpenRouteService first. A curated pedestrian network configured through `LOCAL_NETWORK_GEOJSON` takes precedence within its connected coverage. Configure your own routing and geocoding endpoints for heavier traffic.
 
-Real mode uses OpenRouteService `foot-walking`, OpenStreetMap through Overpass and Nominatim, and Open-Meteo. Free Open-Meteo use is for evaluation and non-commercial use subject to its terms. For a paid plan configure `WEATHER_API_KEY` and the corresponding endpoint. See [data sources](docs/DATA_SOURCES.md) for policies, local network format and historical imports.
+Real mode shows mapped lamps, shops and residential building counts near the route. The app requests current published snapshots on demand and shows the data and retrieval timestamps when available. Melbourne minute-by-minute footfall and Police UK monthly incident data appear on supported routes as separate context. Older published hourly Melbourne data can fill gaps with explicit times. The app marks missing sources as unavailable. See [data sources](docs/DATA_SOURCES.md) for coverage, refresh intervals, and operator policies.
+
+To download timestamped public samples of the data from the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe backend/download_public_data.py
+```
+
+Files are written to `backend/instance/public-data/`. The samples document the providers and their coverage. Live routing requests use each route's own location and cache.
 
 Deploy the Vite build behind HTTPS and proxy `/api` to the Flask backend on the same origin. Serve the SPA entry for client routes. Set `COOKIE_SECURE=true`, a persistent randomly generated `SECRET_KEY`, and `FRONTEND_ORIGIN` to the actual frontend origin if using cross-origin requests. Keep the SQLite database on a durable local volume. The built-in rate limiter and the short-lived save snapshot cache are process-local, so use one application process or add shared infrastructure before horizontal scaling.
 
@@ -104,7 +112,7 @@ On macOS or Linux, replace the Python path with `../.venv/bin/python`, use `npm`
 
 Geolocation is user-initiated. There is no background tracking. Saving a route retains its endpoints and analysed snapshot. Search history does the same only after opt-in. The API stores short-lived analysis metadata and caches provider map and weather responses where configured. Live routing, reverse geocoding and nearby facility lookups bypass the persistent response cache. Review provider policies before sending sensitive coordinates. Avoid including personal information in community reports.
 
-Mapped tags can be sparse or outdated. Street lights and mapped facilities have unverified operating status. Facility distance is straight-line proximity. Crowd activity remains unavailable outside the demo unless reliable data is added. Historical records require a legally usable source and verified imports. Route classifications and detour bounds operate on the graph or returned candidates. Public provider availability and local network completeness limit coverage.
+Mapped tags can be sparse or outdated. Streetlights and facility operating status remain unverified. Facility distance is straight-line proximity. Footfall is observed only at participating sensors for the published intervals. Police UK counts describe anonymised historical locations. Incident scoring still requires legally usable verified imports. Route classifications and detour bounds operate on the graph or returned candidates. Walking searches support endpoints within 35 km where the pedestrian network connects them. Coverage varies by provider and location.
 
 Future work includes verified local data partnerships, accessible routing profiles, externally validated indicator calibration, and shared infrastructure for production-scale traffic.
 
