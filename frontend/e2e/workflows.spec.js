@@ -53,12 +53,12 @@ test('submitted place search, denied permission and provider errors', async ({pa
   await expect(page.locator('.route-card')).toHaveCount(3);
   const origin = page.getByLabel('Starting point',{exact:true});
   const destination = page.getByLabel('Destination',{exact:true});
-  await origin.fill('Aster'); await origin.press('Enter');
-  await page.getByRole('button',{name:/Aster Commons Garden/}).click();
-  await destination.fill('Juniper'); await destination.press('Enter');
-  await page.getByRole('button',{name:/Juniper Library West/}).click();
-  await page.getByRole('button',{name:'Find walking routes'}).click();
+  await origin.fill('Aster');
+  await destination.fill('Juniper');
+  await destination.press('Enter');
   await expect(page.locator('.route-card').first()).toBeVisible();
+  await expect(origin).toHaveValue('Aster Commons');
+  await expect(destination).toHaveValue('Juniper Library');
   await page.getByRole('button',{name:'Use my current location'}).click();
   await expect(page.getByText(/permission was denied/)).toBeVisible();
   await page.route('**/api/routes', route => route.fulfill({status:503, json:{success:false,error:{

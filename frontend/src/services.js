@@ -30,6 +30,24 @@ export function coordinatesFromText(value) {
   return [lon, lat];
 }
 
+export async function resolvePlaceInput(text, search, selectBest = true) {
+  const query = text.trim();
+  if (query.length < 2) return {error:'Enter a place name or latitude, longitude.'};
+  const coordinates = coordinatesFromText(query);
+  if (coordinates) return {place:{name:query, coordinates}};
+
+  const choices = await search(query);
+  if (!choices.length) return {error:'No matching places. Try adding a city or postcode.'};
+  if (!selectBest) return {choices};
+  if (choices.length === 1) return {place:choices[0]};
+
+  const normalise = value => value.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  const [name, ...area] = query.split(',').map(normalise).filter(Boolean);
+  const exact = choices.filter(option => normalise(option.name) === name &&
+    area.every(part => normalise(option.address || '').includes(part)));
+  return exact.length === 1 ? {place:exact[0]} : {choices};
+}
+
 export function kolkataDeparture(localTime) {
   if (!localTime) return undefined;
   return new Date(localTime + ':00+05:30').toISOString();

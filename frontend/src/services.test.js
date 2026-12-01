@@ -1,7 +1,28 @@
 import {describe, expect, it, vi} from 'vitest';
-import {api, coordinatesFromText, geolocate, kolkataDeparture, routeSummary} from './services';
+import {api, coordinatesFromText, geolocate, kolkataDeparture, resolvePlaceInput, routeSummary} from './services';
 
 describe('SafeStride client', () => {
+  it('uses typed coordinates directly and resolves unique submitted place names', async () => {
+    const place = {name:'Juniper Library', address:'West Campus', coordinates:[77.5918,12.9773]};
+    const search = vi.fn().mockResolvedValue([place]);
+    await expect(resolvePlaceInput('12.9773, 77.5918',search)).resolves.toEqual({
+      place:{name:'12.9773, 77.5918',coordinates:place.coordinates},
+    });
+    expect(search).not.toHaveBeenCalled();
+    await expect(resolvePlaceInput('Juniper Library',search)).resolves.toEqual({place});
+  });
+
+  it('uses the typed city to distinguish names and preserves genuinely ambiguous results', async () => {
+    const choices = [
+      {name:'Central Library',address:'Central Library, Bengaluru',coordinates:[77.6,12.9]},
+      {name:'Central Library',address:'Central Library, Mysuru',coordinates:[76.6,12.3]},
+    ];
+    const search = vi.fn().mockResolvedValue(choices);
+    await expect(resolvePlaceInput('Central Library, Bengaluru',search)).resolves.toEqual({place:choices[0]});
+    await expect(resolvePlaceInput('Central Library',search)).resolves.toEqual({choices});
+    await expect(resolvePlaceInput('Central Library, Bengaluru',search,false)).resolves.toEqual({choices});
+    await expect(resolvePlaceInput('Unknown',async () => [])).resolves.toHaveProperty('error');
+  });
   it('parses manual coordinates in GeoJSON order and validates their range', () => {
     expect(coordinatesFromText('12.97730, 77.59180')).toEqual([77.5918, 12.9773]);
     expect(coordinatesFromText('Juniper Library')).toBeNull();

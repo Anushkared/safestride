@@ -48,6 +48,17 @@ npm run dev
 
 Open [SafeStride](http://127.0.0.1:5173). Flask serves the API on port 5000 and Vite proxies `/api`. SQLite defaults to `backend/instance/safestride.db`. Copy the environment example only during initial setup.
 
+## Present in Chrome
+
+From the project root, build the frontend and start the standalone local server:
+
+```powershell
+npm.cmd --prefix frontend run build
+.\.venv\Scripts\python.exe .\backend\run_local.py
+```
+
+Open [SafeStride in Chrome](http://127.0.0.1:8080/). The same server serves the website and API, so a Codex or Vite preview isn't needed. Use the default relative `VITE_API_BASE=/api` when building for this server. To present without internet, start the command with `--demo` after the script path. You can use `--port 8081` to run that fallback alongside the real-data server.
+
 ## Live data
 
 Set `DEMO_MODE=false` and restart Flask. In **Explore routes**, select **Try a Bengaluru walk** for a public example, or search, enter coordinates or pick two map points. Live walking works through Valhalla's pedestrian profile without an API key for light local testing. A configured `ORS_API_KEY` selects OpenRouteService first. A curated pedestrian network configured through `LOCAL_NETWORK_GEOJSON` takes precedence within its connected coverage. Configure your own routing and geocoding endpoints for heavier traffic.

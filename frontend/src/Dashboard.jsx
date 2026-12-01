@@ -4,7 +4,7 @@ import {Link, useLocation} from 'react-router-dom';
 import {Disclaimer, useApp} from './App';
 import Analysis, {scoreLabel} from './Analysis';
 import MapView from './MapView';
-import {api, coordinatesFromText, geolocate, km, kolkataDeparture, mins, percent, pointParams, routeSummary, shareText} from './services';
+import {api, geolocate, km, kolkataDeparture, mins, percent, pointParams, resolvePlaceInput, routeSummary, shareText} from './services';
 
 const names = {origin:'Starting point', destination:'Destination'};
 const settingsOf = ({night_mode, safety_preference, max_detour}) => ({night_mode, safety_preference, max_detour});
@@ -13,53 +13,31 @@ const bengaluru = {
   destination:{name:'Mahatma Gandhi Road, Bengaluru', coordinates:[77.602, 12.9766]},
 };
 
-function LocationField({field, text, chosen, change, choose, pick, picking, onSearch, disabled}) {
-  const [choices, setChoices] = useState(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const pending = useRef(null);
-  useEffect(() => () => pending.current?.abort(), []);
+function LocationField({field, text, chosen, change, choose, pick, picking, lookup = {}, onSearch, onSubmit, disabled}) {
+  const {choices,error,busy} = lookup;
   const Icon = field === 'origin' ? CircleDot : MapPin;
-  const search = async event => {
-    event.preventDefault();
-    pending.current?.abort();
-    const controller = new AbortController();
-    pending.current = controller;
-    setBusy(true); setError(''); setChoices(null);
-    try {
-      const point = coordinatesFromText(text);
-      if (point) choose({name:text.trim(),coordinates:point});
-      else {
-        const places = await onSearch(text, controller.signal);
-        if (!controller.signal.aborted) setChoices(places);
-      }
-    } catch (err) {
-      if (!controller.signal.aborted) setError(err.message);
-    } finally {
-      if (!controller.signal.aborted) setBusy(false);
-    }
-  };
   return <div className="location-field">
     <div className="location-label-row">
       <label htmlFor={field}>{names[field]}</label>
-      <button type="button" className="text-button field-pick" onClick={() => {pending.current?.abort();setBusy(false);setChoices(null);pick(field);}}
+      <button type="button" className="text-button field-pick" onClick={() => pick(field)}
         aria-label={(picking === field ? 'Cancel map selection for ' : 'Pick on map for ') + names[field].toLowerCase()} aria-pressed={picking === field}>
         <MapPin size={13}/>{picking === field ? 'Cancel selection' : 'Pick on map'}</button>
     </div>
-    <form onSubmit={search} className={'location-input' + (chosen ? ' has-location' : '')}>
+    <form onSubmit={event => {event.preventDefault(); if (!disabled) onSubmit(field);}}
+      className={'location-input' + (chosen ? ' has-location' : '')}>
       <Icon size={18}/>
       <input id={field} placeholder={field === 'origin' ? 'Enter a starting point' : 'Where are you walking?'} autoComplete="off"
-        value={text} onChange={event => {pending.current?.abort();setBusy(false);setChoices(null);setError('');change(event.target.value);}} />
-      {text && <button type="button" className="field-button" onClick={() => {pending.current?.abort();setBusy(false);setChoices(null);setError('');change('');}}
+        value={text} onChange={event => change(event.target.value)} />
+      {text && <button type="button" className="field-button" onClick={() => change('')}
         aria-label={'Clear ' + names[field].toLowerCase()}><X size={15}/></button>}
-      <button type="submit" className="field-button" aria-label={'Search ' + names[field].toLowerCase()} title="Submit place search"
+      <button type="button" className="field-button" aria-label={'Search ' + names[field].toLowerCase()} title="Show matching places" onClick={() => onSearch(field)}
         disabled={disabled || busy || text.trim().length < 2}><Search size={17}/></button>
     </form>
     {busy && <div className="skeleton small" role="status" aria-label="Searching places"/>}
     {error && <p className="field-error" role="alert">{error}</p>}
-    {choices && <div className="places">{choices.length ? choices.map((option,i) =>
-      <button type="button" key={i} onClick={() => {choose(option);setChoices(null);}}><strong>{option.name}</strong><small>{option.address}</small></button>) :
-      <p>No matching places. Try another name or enter latitude, longitude.</p>}</div>}
+    {choices && <div className="places"><p>Choose a match for {names[field].toLowerCase()}.</p>
+      {choices.map((option,i) => <button type="button" key={i} onClick={() => choose(option)}>
+        <strong>{option.name}</strong><small>{option.address}</small></button>)}</div>}
   </div>;
 }
 
@@ -89,6 +67,7 @@ export default function Dashboard() {
   const location = useLocation();
   const [fields, setFields] = useState({origin:null,destination:null});
   const [texts, setTexts] = useState({origin:'',destination:''});
+  const [lookups, setLookups] = useState({});
   const [result, setResult] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [controls, setControls] = useState(settingsOf(prefs));
@@ -109,6 +88,7 @@ export default function Dashboard() {
   const [includeLocation, setIncludeLocation] = useState(false);
   const lastOptions = useRef('');
   const pending = useRef(null);
+  const awaitingChoice = useRef(false);
   const first = useRef(false);
   const locationRevision = useRef(0);
   const analysisRef = useRef(null);
@@ -118,6 +98,7 @@ export default function Dashboard() {
   const chosenGeometry = selected?.geometry;
   const points = useMemo(() => chosenGeometry?.coordinates || [fields.origin?.coordinates,fields.destination?.coordinates].filter(Boolean), [chosenGeometry,fields]);
   const mode = health?.mode;
+  const searching = Object.values(lookups).some(lookup => lookup.busy);
   const currentDeparture = showDeparture ? depart : '';
   const optionsId = JSON.stringify([controls,currentDeparture]);
 
@@ -134,7 +115,7 @@ export default function Dashboard() {
 
   const loadRoutes = async (places, options, timing, variant = '/routes') => {
     if (!places.origin || !places.destination) {
-      setError('Select a starting point and destination. Submit a search or pick a point on the map.');
+      setError('Enter a starting point and destination.');
       return;
     }
     if (showDeparture && !timing && variant === '/routes') {
@@ -183,6 +164,8 @@ export default function Dashboard() {
   const update = (field, value, point) => {
     ++locationRevision.current;
     invalidate();
+    setLookups(previous => Object.fromEntries(Object.entries(previous).filter(([key, lookup]) => key !== field && !lookup.busy)));
+    awaitingChoice.current = false;
     setFields(prev => ({...prev,[field]:point || null}));
     setTexts(prev => ({...prev,[field]:value}));
     setPicking(null);
@@ -207,6 +190,8 @@ export default function Dashboard() {
   };
   const swap = () => {
     ++locationRevision.current; invalidate();setPicking(null);
+    setLookups({});
+    awaitingChoice.current = false;
     setFields({origin:fields.destination,destination:fields.origin});
     setTexts({origin:texts.destination,destination:texts.origin});
   };
@@ -232,12 +217,69 @@ export default function Dashboard() {
   };
   const applyHistory = trip => {
     ++locationRevision.current;
+    setLookups({});
+    awaitingChoice.current = false;
     const locations = {origin:trip.origin,destination:trip.destination};
     setFields(locations);setTexts({origin:trip.origin.name,destination:trip.destination.name});
     loadRoutes(locations,controls,currentDeparture);
   };
-  const placeSearch = (query, signal) => api('/locations/search?' + new URLSearchParams({q:query,india}), {signal});
+  const resolveLocations = async (requested, route = false, selectBest = true) => {
+    if (route && Object.keys(names).some(field => !fields[field] && !texts[field].trim())) {
+      setError('Enter a starting point and destination.');
+      return;
+    }
+    const unresolved = requested.filter(field => !route || !fields[field]);
+    if (!unresolved.length) {
+      loadRoutes(fields, controls, currentDeparture);
+      return;
+    }
+
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    ++locationRevision.current;
+    awaitingChoice.current = false;
+    setError('');
+    setPicking(null);
+    setLookups(Object.fromEntries(unresolved.map(field => [field,{busy:true}])));
+    const responses = await Promise.all(unresolved.map(async field => {
+      try {
+        const search = query => api('/locations/search?' + new URLSearchParams({q:query,india}), {signal:controller.signal});
+        return [field,await resolvePlaceInput(texts[field],search,selectBest)];
+      } catch (err) {
+        return [field,{error:err.message}];
+      }
+    }));
+    if (controller.signal.aborted) return;
+
+    const resolved = {...fields};
+    const labels = {...texts};
+    const remaining = {};
+    for (const [field, response] of responses) {
+      if (response.place) {
+        resolved[field] = response.place;
+        labels[field] = response.place.name;
+      } else remaining[field] = response;
+    }
+    setFields(resolved);
+    setTexts(labels);
+    setLookups(remaining);
+    if (route && resolved.origin && resolved.destination) loadRoutes(resolved, controls, currentDeparture);
+    else if (route) awaitingChoice.current = Object.values(remaining).every(lookup => lookup.choices);
+  };
+  const findRoutes = () => resolveLocations(Object.keys(names), true);
+  const chooseMatch = (field, point) => {
+    const resolved = {...fields,[field]:point};
+    const resume = awaitingChoice.current;
+    update(field,point.name,point);
+    awaitingChoice.current = resume && (!resolved.origin || !resolved.destination);
+    if (resume && resolved.origin && resolved.destination) loadRoutes(resolved,controls,currentDeparture);
+  };
   const togglePick = field => {
+    if (searching) {
+      pending.current?.abort();
+      setLookups({});
+    }
     setPicking(picking === field ? null : field);
     if (picking !== field && window.matchMedia('(max-width: 680px)').matches) {
       mapRegionRef.current?.scrollIntoView({block:'start'});
@@ -256,15 +298,16 @@ export default function Dashboard() {
         <div className={'planner-content' + (open ? '' : ' collapsed')}>
           <div className="location-group">
             {Object.keys(names).map(field => <LocationField key={field} {...{field,picking}} text={texts[field]} chosen={fields[field]}
-              change={value => update(field,value,null)} choose={point => update(field,point.name,point)} disabled={!mode}
-              pick={togglePick} onSearch={placeSearch}/>)}
+              change={value => update(field,value,null)} choose={point => chooseMatch(field,point)} disabled={!mode || busy || searching}
+              lookup={lookups[field]} pick={togglePick} onSearch={key => resolveLocations([key],false,false)}
+              onSubmit={key => texts.origin.trim() && texts.destination.trim() ? findRoutes() : resolveLocations([key])}/>)}
           </div>
           <div className="lookup-actions">
             <button type="button" className="text-button location-use" onClick={useCurrent} disabled={locating}><LocateFixed size={16}/>{locating ? 'Getting location…' : 'Use my current location'}</button>
             <button type="button" className="swap-button" aria-label="Swap starting point and destination" onClick={swap}><ArrowDownUp size={17}/></button>
           </div>
-          <div className="planner-help">{mode === 'demo' ? 'Demo places: Juniper Library, Cedar Metro and Aster Commons.' : 'Submit a place search or enter latitude, longitude.'}
-            {mode === 'real' && <button type="button" className="text-button" disabled={busy} onClick={() => applyHistory(bengaluru)}>Try a Bengaluru walk</button>}
+          <div className="planner-help">{mode === 'demo' ? 'Demo places: Juniper Library, Cedar Metro and Aster Commons.' : 'Enter two place names or coordinates, then find walking routes.'}
+            {mode === 'real' && <button type="button" className="text-button" disabled={busy || searching} onClick={() => applyHistory(bengaluru)}>Try a Bengaluru walk</button>}
           </div>
           {history.length > 0 && <details className="simple-details"><summary>Recent journeys</summary>{history.slice(0,5).map(trip =>
             <button className="text-button history-link" type="button" key={trip.id} onClick={() => applyHistory(trip)}>{trip.origin.name} → {trip.destination.name}</button>)}</details>}
@@ -285,8 +328,8 @@ export default function Dashboard() {
             {showDeparture && <label>Departure time (Asia/Kolkata)<input type="datetime-local" value={depart} onChange={e => setDepart(e.target.value)}/></label>}
             {mode !== 'demo' && <label className="check-row"><input type="checkbox" checked={india} onChange={e => setIndia(e.target.checked)}/> Prefer results in India</label>}
           </details>
-          <button type="button" className="button primary full find-button" disabled={busy || !mode} onClick={() => loadRoutes(fields,controls,currentDeparture)}>
-            <Route size={18}/>{busy ? 'Analysing walking routes…' : 'Find walking routes'}</button>
+          <button type="button" className="button primary full find-button" disabled={busy || searching || !mode} onClick={findRoutes}>
+            <Route size={18}/>{searching ? 'Finding locations…' : busy ? 'Analysing walking routes…' : 'Find walking routes'}</button>
           {error && <p className="field-error" role="alert">{error}</p>}
           {busy && <div className="skeleton route-skeleton" aria-label="Analysing walking routes" role="status"/>}
           {result && <div className="results">
