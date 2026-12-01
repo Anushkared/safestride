@@ -169,6 +169,8 @@ svg {flex-shrink:0}
 .swap-button:hover {background:var(--mint)}
 .location-use {min-height:35px}
 .planner-help {font-size:.74rem;color:var(--muted);line-height:1.45;margin:.12rem 0 .73rem}
+.district-preset-row {display:grid;gap:.28rem;margin-top:.38rem}
+.district-preset-row select {width:100%;border:1px solid var(--line);background:var(--soft);color:var(--ink);padding:.44rem .55rem;border-radius:8px;font-size:.8rem;min-height:36px}
 .places {position:relative;z-index:4;background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow);border-radius:9px;margin:.15rem 0;overflow:hidden}
 .places button {text-align:left;width:100%;background:transparent;border:0;border-bottom:1px solid var(--line);padding:.48rem .6rem;color:var(--ink)}
 .places button:last-child {border-bottom:0}

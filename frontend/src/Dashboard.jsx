@@ -6,14 +6,11 @@ import Analysis, {scoreLabel} from './Analysis';
 import MapView from './MapView';
 import {api, geolocate, km, kolkataDeparture, mins, percent, pointParams, resolvePlaceInput, routeSummary, shareText} from './services';
 import {shopHoursStatus} from './shopHours';
+import {districtPresets} from './districtPresets';
 
 const names = {origin:'Starting point', destination:'Destination'};
 const tripModes = [['walk','Walk',Footprints],['bicycle','Bicycle',Bike],['motorbike','Motorbike',Route],['cab','Cab',Car]];
 const settingsOf = ({night_mode, safety_preference, max_detour}) => ({night_mode, safety_preference, max_detour});
-const bengaluru = {
-  origin:{name:'Kasturba Road, Bengaluru', coordinates:[77.5981, 12.9758]},
-  destination:{name:'Mahatma Gandhi Road, Bengaluru', coordinates:[77.602, 12.9766]},
-};
 
 function LocationField({field, text, chosen, change, choose, pick, picking, lookup = {}, onSearch, onSubmit, disabled}) {
   const {choices,error,busy} = lookup;
@@ -78,6 +75,8 @@ export default function Dashboard() {
   const [result, setResult] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [controls, setControls] = useState(settingsOf(prefs));
+  const [districtId, setDistrictId] = useState(districtPresets[0].id);
+  const districtPreset = districtPresets.find(item => item.id === districtId) || districtPresets[0];
   const [depart, setDepart] = useState('');
   const [showDeparture, setShowDeparture] = useState(false);
   const [india, setIndia] = useState(true);
@@ -340,8 +339,21 @@ export default function Dashboard() {
             <button type="button" className="text-button location-use" onClick={useCurrent} disabled={locating}><LocateFixed size={16}/>{locating ? 'Getting location…' : 'Use my current location'}</button>
             <button type="button" className="swap-button" aria-label="Swap starting point and destination" onClick={swap}><ArrowDownUp size={17}/></button>
           </div>
-          <div className="planner-help">{mode === 'demo' ? 'Offline demo supports walking. Try Juniper Library, Cedar Metro or Aster Commons.' : 'Enter two place names or coordinates, then find routes.'}
-            {mode === 'real' && <button type="button" className="text-button" disabled={busy || searching} onClick={() => applyHistory(bengaluru)}>Try a Bengaluru {walking ? 'walk' : 'trip'}</button>}
+          <div className="planner-help">{mode === 'demo' ? 'Offline demo supports walking. Try Juniper Library, Cedar Metro or Aster Commons.' : 'Enter two place names or coordinates, or select a Karnataka district preset:'}
+            {mode === 'real' && <div className="district-preset-row">
+              <select aria-label="Karnataka district preset" value={districtId} disabled={busy || searching}
+                onChange={event => {
+                  const chosen = districtPresets.find(item => item.id === event.target.value);
+                  if (!chosen) return;
+                  setDistrictId(chosen.id);
+                  applyHistory(chosen);
+                }}>
+                {districtPresets.map(item => <option key={item.id} value={item.id}>{item.district} — {item.origin.name.split(',')[0]} → {item.destination.name.split(',')[0]}</option>)}
+              </select>
+              <button type="button" className="text-button" disabled={busy || searching} onClick={() => applyHistory(districtPreset)}>
+                Try {districtPreset.district} {walking ? 'walk' : 'trip'}
+              </button>
+            </div>}
           </div>
           {history.length > 0 && <details className="simple-details"><summary>Recent journeys</summary>{history.slice(0,5).map(trip =>
             <button className="text-button history-link" type="button" key={trip.id} onClick={() => applyHistory(trip)}>{trip.origin.name} → {trip.destination.name}</button>)}</details>}

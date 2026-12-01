@@ -1,0 +1,86 @@
+export const districtPresets = [
+  {
+    id: 'bengaluru',
+    district: 'Bengaluru',
+    origin: {name: 'Kasturba Road, Bengaluru', coordinates: [77.5981, 12.9758]},
+    destination: {name: 'Mahatma Gandhi Road, Bengaluru', coordinates: [77.602, 12.9766]},
+  },
+  {
+    id: 'davanagere',
+    district: 'Davanagere',
+    origin: {name: 'Davangere Railway Station, Davanagere', coordinates: [75.91957, 14.46798]},
+    destination: {name: 'Chigateri District Hospital, Davanagere', coordinates: [75.91562, 14.45698]},
+  },
+  {
+    id: 'mysuru',
+    district: 'Mysuru',
+    origin: {name: 'Mysore Palace, Mysuru', coordinates: [76.65538, 12.30522]},
+    destination: {name: 'Devaraja Market, Mysuru', coordinates: [76.65202, 12.31102]},
+  },
+  {
+    id: 'mangaluru',
+    district: 'Mangaluru',
+    origin: {name: 'Mangalore Central, Mangaluru', coordinates: [74.84324, 12.8634]},
+    destination: {name: 'Hampankatta, Mangaluru', coordinates: [74.84343, 12.86912]},
+  },
+  {
+    id: 'hubballi',
+    district: 'Hubballi',
+    origin: {name: 'Hubballi Junction, Hubballi', coordinates: [75.14948, 15.35006]},
+    destination: {name: 'Rani Chennamma Circle, Hubballi', coordinates: [75.13762, 15.35026]},
+  },
+  {
+    id: 'belagavi',
+    district: 'Belagavi',
+    origin: {name: 'Belagavi Railway Station, Belagavi', coordinates: [74.50894, 15.84906]},
+    destination: {name: 'Chennamma Circle, Belagavi', coordinates: [74.5117, 15.86729]},
+  },
+  {
+    id: 'shivamogga',
+    district: 'Shivamogga',
+    origin: {name: 'Gopi Circle, Shivamogga', coordinates: [75.57327, 13.93364]},
+    destination: {name: 'Shivamogga Town, Shivamogga', coordinates: [75.57821, 13.94642]},
+  },
+  {
+    id: 'kalaburagi',
+    district: 'Kalaburagi',
+    origin: {name: 'Super Market, Kalaburagi', coordinates: [76.83518, 17.3392]},
+    destination: {name: 'Jagat Circle, Kalaburagi', coordinates: [76.83654, 17.3341]},
+  },
+  {
+    id: 'tumakuru',
+    district: 'Tumakuru',
+    origin: {name: 'Tumakuru Railway Station, Tumakuru', coordinates: [77.10196, 13.3339]},
+    destination: {name: 'Town Hall, Tumakuru', coordinates: [77.10111, 13.33722]},
+  },
+  {
+    id: 'udupi',
+    district: 'Udupi',
+    origin: {name: 'Sri Krishna Temple, Udupi', coordinates: [74.75204, 13.34118]},
+    destination: {name: 'Kalsanka, Udupi', coordinates: [74.7498, 13.36238]},
+  },
+  {
+    id: 'ballari',
+    district: 'Ballari',
+    origin: {name: 'Ballari Railway Station, Ballari', coordinates: [76.92358, 15.14553]},
+    destination: {name: 'Mothi Circle, Ballari', coordinates: [76.92042, 15.1425]},
+  },
+  {
+    id: 'vijayapura',
+    district: 'Vijayapura',
+    origin: {name: 'Gol Gumbaz, Vijayapura', coordinates: [75.73601, 16.82963]},
+    destination: {name: 'Gandhi Chowk, Vijayapura', coordinates: [75.71437, 16.82919]},
+  },
+  {
+    id: 'hassan',
+    district: 'Hassan',
+    origin: {name: 'Hassan Railway Station, Hassan', coordinates: [76.11739, 13.00339]},
+    destination: {name: 'N R Circle, Hassan', coordinates: [76.10027, 13.00325]},
+  },
+  {
+    id: 'mandya',
+    district: 'Mandya',
+    origin: {name: 'Mandya Railway Station, Mandya', coordinates: [76.89992, 12.53014]},
+    destination: {name: 'Silver Jubilee Park, Mandya', coordinates: [76.89784, 12.52842]},
+  },
+];
