@@ -30,7 +30,7 @@ def settings():
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=flag("COOKIE_SECURE", False),
         MAX_CONTENT_LENGTH=180_000,
-        FRONTEND_ORIGIN=os.getenv("FRONTEND_ORIGIN", "http://localhost:5173"),
+        FRONTEND_ORIGIN=os.getenv("FRONTEND_ORIGIN", "http://127.0.0.1:5173"),
         DEMO_MODE=flag("DEMO_MODE", True),
         CACHE_ENABLED=flag("CACHE_ENABLED", True),
         ORS_API_KEY=os.getenv("ORS_API_KEY", ""),
@@ -40,6 +40,7 @@ def settings():
         OVERPASS_URL=os.getenv("OVERPASS_URL", "https://overpass-api.de/api/interpreter"),
         WEATHER_BASE_URL=os.getenv("WEATHER_BASE_URL", "https://api.open-meteo.com/v1/forecast"),
         WEATHER_API_KEY=os.getenv("WEATHER_API_KEY", ""),
+        LOCAL_NETWORK_GEOJSON=os.getenv("LOCAL_NETWORK_GEOJSON", ""),
         RANK_CONFIDENCE_POWER=1, MODERATE_CONFIDENCE=.5, HIGH_CONFIDENCE=.7,
         MODERATE_SCORE=60, HIGH_SCORE=80, NIGHT_HIGH_LIGHTING_COVERAGE=.65,
     )

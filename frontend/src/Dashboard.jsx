@@ -1,0 +1,320 @@
+import {useEffect, useMemo, useRef, useState} from 'react';
+import {ArrowDownUp, Bookmark, ChevronDown, CircleDot, Clock3, Footprints, LocateFixed, MapPin, MoonStar, Radio, Route, Search, Share2, SlidersHorizontal, X} from 'lucide-react';
+import {Link, useLocation} from 'react-router-dom';
+import {Disclaimer, useApp} from './App';
+import Analysis, {scoreLabel} from './Analysis';
+import MapView from './MapView';
+import {api, coordinatesFromText, geolocate, km, kolkataDeparture, mins, percent, pointParams, routeSummary, shareText} from './services';
+
+const names = {origin:'Starting point', destination:'Destination'};
+const other = key => key === 'origin' ? 'destination' : 'origin';
+const settingsOf = ({night_mode, safety_preference, max_detour}) => ({night_mode, safety_preference, max_detour});
+
+function LocationField({field, text, chosen, change, choose, pick, picking, onSearch, disabled}) {
+  const [choices, setChoices] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(null);
+  useEffect(() => () => pending.current?.abort(), []);
+  const Icon = field === 'origin' ? CircleDot : MapPin;
+  const search = async event => {
+    event.preventDefault();
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    setBusy(true); setError(''); setChoices(null);
+    try {
+      const point = coordinatesFromText(text);
+      if (point) choose({name:text.trim(),coordinates:point});
+      else {
+        const places = await onSearch(text, controller.signal);
+        if (!controller.signal.aborted) setChoices(places);
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) setError(err.message);
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  };
+  return <div className="location-field">
+    <div className="location-label-row">
+      <label htmlFor={field}>{names[field]}</label>
+      <button type="button" className="text-button field-pick" onClick={() => {pending.current?.abort();setBusy(false);setChoices(null);pick(field);}}
+        aria-label={(picking === field ? 'Cancel map selection for ' : 'Pick on map for ') + names[field].toLowerCase()} aria-pressed={picking === field}>
+        <MapPin size={13}/>{picking === field ? 'Cancel selection' : 'Pick on map'}</button>
+    </div>
+    <form onSubmit={search} className={'location-input' + (chosen ? ' has-location' : '')}>
+      <Icon size={18}/>
+      <input id={field} placeholder={field === 'origin' ? 'Enter a starting point' : 'Where are you walking?'} autoComplete="off"
+        value={text} onChange={event => {pending.current?.abort();setBusy(false);setChoices(null);setError('');change(event.target.value);}} />
+      {text && <button type="button" className="field-button" onClick={() => {pending.current?.abort();setBusy(false);setChoices(null);setError('');change('');}}
+        aria-label={'Clear ' + names[field].toLowerCase()}><X size={15}/></button>}
+      <button type="submit" className="field-button" aria-label={'Search ' + names[field].toLowerCase()} title="Submit place search"
+        disabled={disabled || busy || text.trim().length < 2}><Search size={17}/></button>
+    </form>
+    {busy && <div className="skeleton small" role="status" aria-label="Searching places"/>}
+    {error && <p className="field-error" role="alert">{error}</p>}
+    {choices && <div className="places">{choices.length ? choices.map((option,i) =>
+      <button type="button" key={i} onClick={() => {choose(option);setChoices(null);}}><strong>{option.name}</strong><small>{option.address}</small></button>) :
+      <p>No matching places. Try another name or enter latitude, longitude.</p>}</div>}
+  </div>;
+}
+
+function RouteCard({route, index, active, onSelect, onDetail, onSave, onShare}) {
+  const title = route.labels.find(label => label === 'Safety-prioritised route' || label === 'Shortest walking route' || label === 'Balanced route') || 'Walking alternative';
+  const extra = route.additional_time_s ? (route.additional_time_s > 0 ? '+' : '−') + mins(Math.abs(route.additional_time_s)) : 'Walking baseline';
+  return <article className={'route-card' + (active ? ' chosen' : '')}>
+    <button className="route-selection" type="button" aria-pressed={active} onClick={onSelect}>
+      <span className="route-icon"><Footprints size={18}/></span><span><strong>{title}</strong><small>Route {index + 1} · {route.classification}</small></span>
+      <span className="card-score">{scoreLabel(route.observed_score)}<small>{route.observed_score == null ? 'No score' : '/100'}</small></span>
+    </button>
+    <div className="route-meta"><span><Clock3 size={14}/>{mins(route.duration_s)}</span><span>{km(route.distance_m)}</span><span>{extra}</span></div>
+    <div className="route-evidence"><span>{percent(route.confidence)} confidence</span><span>{percent(route.data_coverage)} coverage</span></div>
+    {active && <div className="route-notes">
+      {route.labels.filter(label => label !== title).map(label => <span key={label}>{label}</span>)}
+      {route.favourable.length > 0 && <p>Favourable indicators: {route.favourable.join(', ')}.</p>}
+      {route.warnings.slice(0,2).map(warning => <p key={warning} className="route-warning">{warning}</p>)}
+    </div>}
+    <div className="route-actions"><button type="button" className="text-button" onClick={onDetail}>View details</button>
+      <button type="button" className="icon-button" aria-label={'Save route ' + (index+1)} onClick={onSave}><Bookmark size={16}/></button>
+      <button type="button" className="icon-button" aria-label={'Share route ' + (index+1)} onClick={onShare}><Share2 size={16}/></button></div>
+  </article>;
+}
+
+export default function Dashboard() {
+  const {health, prefs, notify, connect} = useApp();
+  const location = useLocation();
+  const [fields, setFields] = useState({origin:null,destination:null});
+  const [texts, setTexts] = useState({origin:'',destination:''});
+  const [result, setResult] = useState(null);
+  const [selectedId, setSelectedId] = useState(null);
+  const [controls, setControls] = useState(settingsOf(prefs));
+  const [depart, setDepart] = useState('');
+  const [showDeparture, setShowDeparture] = useState(false);
+  const [india, setIndia] = useState(true);
+  const [picking, setPicking] = useState(null);
+  const [current, setCurrent] = useState(null);
+  const [locating, setLocating] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [history, setHistory] = useState([]);
+  const [reports, setReports] = useState([]);
+  const [compare, setCompare] = useState(false);
+  const [open, setOpen] = useState(true);
+  const [showAnalysis, setShowAnalysis] = useState(false);
+  const [share, setShare] = useState(null);
+  const [includeLocation, setIncludeLocation] = useState(false);
+  const lastOptions = useRef('');
+  const pending = useRef(null);
+  const first = useRef(false);
+  const locationRevision = useRef(0);
+  const analysisRef = useRef(null);
+  const mapRegionRef = useRef(null);
+  const shareDialog = useRef(null);
+  const selected = result?.routes.find(route => route.id === selectedId) || result?.routes[0];
+  const chosenGeometry = selected?.geometry;
+  const points = useMemo(() => chosenGeometry?.coordinates || [fields.origin?.coordinates,fields.destination?.coordinates].filter(Boolean), [chosenGeometry,fields]);
+  const mode = health?.mode;
+  const currentDeparture = showDeparture ? depart : '';
+  const optionsId = JSON.stringify([controls,currentDeparture]);
+
+  useEffect(() => {setControls(settingsOf(prefs));}, [prefs.night_mode, prefs.safety_preference, prefs.max_detour]);
+  useEffect(() => () => {pending.current?.abort();locationRevision.current++;}, []);
+  useEffect(() => {
+    if (prefs.history_enabled || result) api('/history').then(setHistory).catch(() => {});
+  }, [prefs.history_enabled, result]);
+  useEffect(() => { if (mode) api('/reports').then(setReports).catch(() => {}); }, [mode]);
+  useEffect(() => {
+    const dialog = shareDialog.current;
+    if (share && dialog && !dialog.open) dialog.showModal();
+  }, [share]);
+
+  const loadRoutes = async (places, options, timing, variant = '/routes') => {
+    if (!places.origin || !places.destination) {
+      setError('Select a starting point and destination. Submit a search or pick a point on the map.');
+      return;
+    }
+    if (showDeparture && !timing && variant === '/routes') {
+      setError('Choose a departure time, or select Leave now.');
+      return;
+    }
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    lastOptions.current = JSON.stringify([options,timing]);
+    setBusy(true); setError('');
+    try {
+      const next = await api(variant, {method:'POST', signal:controller.signal,
+        data:{...places, preferences:options, departure:kolkataDeparture(timing)}});
+      if (!controller.signal.aborted) {setResult(next); setSelectedId(next.routes[0]?.id);}
+    } catch (err) {
+      if (!controller.signal.aborted) {setError(err.message); setResult(null);}
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!mode || first.current) return;
+    first.current = true;
+    const saved = location.state?.trip;
+    if (saved?.mode && saved.mode !== mode) {
+      setError('This saved trip belongs to a different data mode.');
+      return;
+    }
+    const locations = saved || (mode === 'demo' ? {origin:health.demo_places[0],destination:health.demo_places[1]} : null);
+    if (locations?.origin && locations.destination) {
+      const places = {origin:locations.origin,destination:locations.destination};
+      setFields(places);setTexts({origin:places.origin.name,destination:places.destination.name});
+      loadRoutes(places, settingsOf(prefs), '', '/routes/analyze');
+    }
+  }, [mode]);
+
+  useEffect(() => {
+    if (!result || !fields.origin || !fields.destination || optionsId === lastOptions.current || (showDeparture && !depart)) return;
+    const id = setTimeout(() => loadRoutes(fields, controls, currentDeparture, '/routes/analyze'), 325);
+    return () => clearTimeout(id);
+  }, [optionsId, result, fields, showDeparture, depart]);
+
+  const invalidate = () => {pending.current?.abort();setResult(null);setBusy(false);setError('');};
+  const update = (field, value, point) => {
+    ++locationRevision.current;
+    invalidate();
+    setFields(prev => ({...prev,[field]:point || null}));
+    setTexts(prev => ({...prev,[field]:value}));
+    setPicking(null);
+  };
+  const selectPoint = (field, point, label) => {
+    update(field, label, {name:label,coordinates:point});
+    const revision = locationRevision.current;
+    if (mode === 'real') api('/locations/reverse?' + pointParams(point)).then(place => {
+      if (place && revision === locationRevision.current) update(field, place.name, place);
+    }).catch(() => {});
+  };
+  const useCurrent = async () => {
+    setLocating(true);
+    const revision = locationRevision.current;
+    try {
+      const point = await geolocate();
+      setCurrent(point);
+      if (mode === 'demo') notify('Location acquired. Demo routing uses illustrative locations only.');
+      else if (revision === locationRevision.current) selectPoint('origin', point, 'Current location');
+    } catch (err) {notify(err.message, true);}
+    finally {setLocating(false);}
+  };
+  const swap = () => {
+    ++locationRevision.current; invalidate();setPicking(null);
+    setFields({origin:fields.destination,destination:fields.origin});
+    setTexts({origin:texts.destination,destination:texts.origin});
+  };
+  const pick = point => {
+    if (!picking) return;
+    if (mode === 'demo') {
+      const nearest = [...health.demo_places].sort((a,b) =>
+        Math.hypot(a.coordinates[0]-point[0],a.coordinates[1]-point[1]) -
+        Math.hypot(b.coordinates[0]-point[0],b.coordinates[1]-point[1]))[0];
+      if (Math.hypot(nearest.coordinates[0]-point[0],nearest.coordinates[1]-point[1]) > .0017) {
+        notify('Pick near a demo place or use its name in search.', true);return;
+      }
+      update(picking, nearest.name, nearest);
+    } else selectPoint(picking, point, point[1].toFixed(5) + ', ' + point[0].toFixed(5));
+  };
+  const saveRoute = async route => {
+    try {await api('/saved-routes', {method:'POST', data:{route_id:route.id}});notify('Route saved to this browser session.');}
+    catch (err) {notify(err.message,true);}
+  };
+  const showDetails = id => {
+    setSelectedId(id);setShowAnalysis(true);
+    if (window.matchMedia('(max-width: 900px)').matches) setTimeout(() => analysisRef.current?.scrollIntoView({behavior:'smooth',block:'start'}), 50);
+  };
+  const applyHistory = trip => {
+    ++locationRevision.current;
+    const locations = {origin:trip.origin,destination:trip.destination};
+    setFields(locations);setTexts({origin:trip.origin.name,destination:trip.destination.name});
+    loadRoutes(locations,controls,currentDeparture);
+  };
+  const placeSearch = (query, signal) => api('/locations/search?' + new URLSearchParams({q:query,india}), {signal});
+  const togglePick = field => {
+    setPicking(picking === field ? null : field);
+    if (picking !== field && window.matchMedia('(max-width: 680px)').matches) {
+      mapRegionRef.current?.scrollIntoView({block:'start'});
+    }
+  };
+  const summary = share && result ? routeSummary(result.origin,result.destination,share,result.mode,includeLocation ? current : null) : '';
+
+  return <main id="main" className="dashboard">
+    <div className="dashboard-head"><h1>Explore routes</h1>
+      <p>Compare walking time and the evidence available along each route.</p></div>
+    {health?.error && <div className="page-alert" role="alert">The SafeStride backend is unavailable.<button type="button" className="text-button" onClick={connect}>Retry connection</button></div>}
+    <div className="dashboard-grid">
+      <aside className="planner-panel" aria-labelledby="planner-heading">
+        <div className="panel-title"><div className="panel-icon"><Route size={20}/></div><div><h2 id="planner-heading">Plan a walk</h2><p>Choose your start and destination</p></div>
+          <button type="button" className="icon-button collapse-control" aria-expanded={open} aria-label={open ? 'Collapse planner' : 'Expand planner'} onClick={() => setOpen(!open)}><ChevronDown size={19}/></button></div>
+        <div className={'planner-content' + (open ? '' : ' collapsed')}>
+          <div className="location-group">
+            {Object.keys(names).map(field => <LocationField key={field} {...{field,picking}} text={texts[field]} chosen={fields[field]}
+              change={value => update(field,value,null)} choose={point => update(field,point.name,point)} disabled={!mode}
+              pick={togglePick} onSearch={placeSearch}/>)}
+          </div>
+          <div className="lookup-actions">
+            <button type="button" className="text-button location-use" onClick={useCurrent} disabled={locating}><LocateFixed size={16}/>{locating ? 'Getting location…' : 'Use my current location'}</button>
+            <button type="button" className="swap-button" aria-label="Swap starting point and destination" onClick={swap}><ArrowDownUp size={17}/></button>
+          </div>
+          <div className="planner-help">{mode === 'demo' ? 'Demo places: Juniper Library, Cedar Metro and Aster Commons.' : 'Submit a place search or enter latitude, longitude.'}</div>
+          {history.length > 0 && <details className="simple-details"><summary>Recent journeys</summary>{history.slice(0,5).map(trip =>
+            <button className="text-button history-link" type="button" key={trip.id} onClick={() => applyHistory(trip)}>{trip.origin.name} → {trip.destination.name}</button>)}</details>}
+          <div className="night-card"><span className="night-icon"><MoonStar size={19}/></span><div><strong>Night Safety Mode</strong><small>Prioritise mapped lighting</small></div>
+            <button className="switch" type="button" role="switch" aria-checked={controls.night_mode} aria-label="Night Safety Mode"
+              onClick={() => setControls({...controls,night_mode:!controls.night_mode})}><span/></button></div>
+          <details className="simple-details planner-options"><summary><SlidersHorizontal size={15}/> Routing preferences</summary>
+            <label htmlFor="preference">Safety versus speed <strong>{Math.round(controls.safety_preference * 100)}%</strong></label>
+            <input id="preference" type="range" min={0} max={1} step={.05} value={controls.safety_preference}
+              onChange={e => setControls({...controls,safety_preference:Number(e.target.value)})}/>
+            <div className="range-labels"><span>Fastest</span><span>Safety-prioritised</span></div>
+            <label htmlFor="detour">Maximum detour <strong>{controls.max_detour}%</strong></label>
+            <input id="detour" type="range" min={0} max={100} step={5} value={controls.max_detour}
+              onChange={e => setControls({...controls,max_detour:Number(e.target.value)})}/>
+            <label htmlFor="departure">Departure</label>
+            <select id="departure" value={showDeparture ? 'later' : 'now'} onChange={e => setShowDeparture(e.target.value === 'later')}>
+              <option value="now">Leave now</option><option value="later">Choose departure time</option></select>
+            {showDeparture && <label>Departure time (Asia/Kolkata)<input type="datetime-local" value={depart} onChange={e => setDepart(e.target.value)}/></label>}
+            {mode !== 'demo' && <label className="check-row"><input type="checkbox" checked={india} onChange={e => setIndia(e.target.checked)}/> Prefer results in India</label>}
+          </details>
+          <button type="button" className="button primary full find-button" disabled={busy || !mode} onClick={() => loadRoutes(fields,controls,currentDeparture)}>
+            <Route size={18}/>{busy ? 'Analysing walking routes…' : 'Find walking routes'}</button>
+          {error && <p className="field-error" role="alert">{error}</p>}
+          {busy && <div className="skeleton route-skeleton" aria-label="Analysing walking routes" role="status"/>}
+          {result && <div className="results">
+            <div className="results-title"><h3>Walking alternatives</h3><span>{result.routes.length} found</span></div>
+            {result.eligible_count < result.routes.length && <p className="route-warning">Some routes exceed your detour limit.</p>}
+            {result.routes.map((route,index) => <RouteCard key={route.id} {...{route,index}} active={route.id === selected?.id}
+              onSelect={() => setSelectedId(route.id)} onDetail={() => showDetails(route.id)} onSave={() => saveRoute(route)}
+              onShare={() => {setIncludeLocation(false);setShare(route);}} />)}
+          </div>}
+        </div>
+      </aside>
+      <section className="map-region" aria-label="Interactive walking map" ref={mapRegionRef}>
+        {mode ? <MapView demo={mode === 'demo'} muted={prefs.map_theme === 'muted'} routes={result?.routes} selected={selected} onSelect={setSelectedId}
+          origin={fields.origin} destination={fields.destination} current={mode === 'demo' ? null : current} picking={picking} onPick={pick}
+          reports={reports} points={points} night={controls.night_mode}/> : <div className="map-frame skeleton" aria-label="Map unavailable until the backend connects"/>}
+        <div className="map-below"><span><Footprints size={16}/>{mode === 'demo' ? 'Offline demo map' : 'OpenStreetMap pedestrian view'}</span><span>{selected ? km(selected.distance_m) + ' · ' + mins(selected.duration_s) : 'Select two locations to begin'}</span></div>
+      </section>
+      <div className="analysis-wrap" ref={analysisRef}>
+        <button type="button" className="button outline full analysis-mobile-toggle" onClick={() => setShowAnalysis(!showAnalysis)} aria-expanded={showAnalysis}>
+          {showAnalysis ? 'Hide route analysis' : 'Show route analysis'}<ChevronDown size={17}/></button>
+        <div className={showAnalysis ? 'analysis-content visible' : 'analysis-content'}><Analysis route={selected} {...{result,compare,setCompare}}/></div>
+      </div>
+    </div>
+    <div className="dashboard-footer"><Disclaimer/><Link to="/about">Data and privacy</Link></div>
+    <Link to="/emergency" className="emergency-fab" aria-label="Emergency assistance"><Radio size={22}/></Link>
+    {share && result && <dialog ref={shareDialog} aria-labelledby="share-title" className="modal" onCancel={() => setShare(null)}>
+      <button type="button" autoFocus className="icon-button modal-close" onClick={() => setShare(null)} aria-label="Close sharing"><X/></button>
+      <h2 id="share-title">Share route snapshot</h2>
+      <p>{prefs.trusted_contact ? 'Share with ' + prefs.trusted_contact + ' using your device’s share sheet.' : 'Choose a recipient in your device’s share sheet or paste the summary into a message.'}</p>
+      {current && <label className="check-row"><input type="checkbox" checked={includeLocation} onChange={e => setIncludeLocation(e.target.checked)}/> Include my precise current location</label>}
+      <pre>{summary}</pre><button type="button" className="button primary full" onClick={() =>
+        shareText('SafeStride route snapshot',summary).then(message => {if(message){notify(message);setShare(null);}}).catch(err => notify(err.message,true))}
+        ><Share2 size={17}/> Share summary</button>
+    </dialog>}
+  </main>;
+}

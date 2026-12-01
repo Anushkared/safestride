@@ -80,10 +80,10 @@ def rank(routes, preference, detour, minimum=.5):
     common = common_comparison(eligible)
     comparable = common["weight"] >= minimum and len(eligible) > 1
     observed = common["scores"]
-    # Compare on the same factor mix, then account for each route's evidence volume.
+    # Compare on the same factor mix and discount that shared evidence consistently.
     def utility(route, safety):
         speed = shortest["distance_m"] / route["distance_m"]
-        evidence = observed.get(route["id"], 0) * route["confidence"] / 100
+        evidence = observed.get(route["id"], 0) * common["weight"] / 100
         return (1 - safety) * speed + safety * evidence if comparable else speed
 
     ordered = sorted(eligible, key=lambda r: (-utility(r, preference), r["distance_m"], r["id"]))

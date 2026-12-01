@@ -1,0 +1,133 @@
+import hashlib
+import json
+from concurrent.futures import ThreadPoolExecutor
+
+from flask import current_app
+from shapely import LineString, transform
+
+from ..config import ALGORITHM_VERSION
+from ..validation import ApiError, distance
+from . import demo, providers
+from .local_network import local_candidates
+from .mapping import Corridor, facilities_near, historical, project
+from .safety import indicator, rank, score
+
+
+def in_context(app, task, *args):
+    with app.app_context():
+        try:
+            return task(*args)
+        except ApiError:
+            return None
+
+
+def distinct(candidates):
+    unique = []
+    for candidate in sorted(candidates, key=lambda r: r["distance_m"]):
+        coords = candidate["geometry"]["coordinates"]
+        if len(coords) < 2:
+            continue
+        line = LineString(coords)
+        if line.length <= 0:
+            continue
+        if any(line.intersection(existing.buffer(.00009)).length / line.length > .88
+               and existing.intersection(line.buffer(.00009)).length / existing.length > .88 for existing, _ in unique):
+            continue
+        unique.append((line, candidate))
+        if len(unique) == 3:
+            break
+    return [item for _, item in unique]
+
+
+def live_candidates(start, end, departure, preferences):
+    local = local_candidates(current_app.config["LOCAL_NETWORK_GEOJSON"], start, end, preferences)
+    candidates = distinct(local or providers.directions(start, end))
+    if not candidates:
+        raise ApiError("ROUTE_NOT_FOUND", "No walking routes were returned for these locations.", 422)
+    app = current_app._get_current_object()
+    mid = [(a + b) / 2 for a, b in zip(start, end)]
+    # Walk each geometry forward and back so a single Overpass corridor covers all alternatives.
+    corridor_points = list(candidates[0]["geometry"]["coordinates"])
+    for i, candidate in enumerate(candidates[1:]):
+        points = list(candidate["geometry"]["coordinates"])
+        corridor_points = corridor_points + (points[::-1] if i % 2 == 0 else points)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        osm = executor.submit(in_context, app, providers.overpass, corridor_points)
+        forecast = executor.submit(in_context, app, providers.weather, mid, departure)
+        mapped = osm.result()
+        weather = forecast.result()
+    corridor = Corridor(mapped[0], mid, mapped[1], mapped[2]) if mapped is not None else None
+    for route in candidates:
+        points = route["geometry"]["coordinates"]
+        evidence, segments, lamps = corridor.analyse(points) if corridor is not None else ({}, [], [])
+        evidence["weather"] = weather or indicator("weather", explanation="The weather service is unavailable.")
+        route.update(evidence=evidence, segments=segments, lamps=lamps,
+                     facilities=facilities_near(mapped[0], points) if mapped is not None else [])
+        if corridor is None:
+            route["segments"] = [dict(coordinates=points, lighting="unknown", coverage=False, length_m=route["distance_m"])]
+            route["evidence"]["lighting"] = indicator("lighting", unknown_m=round(route["distance_m"]),
+                                                     lit_m=0, unlit_m=0, explanation="Mapped lighting is unavailable.")
+        line = LineString(points)
+        projection = project(mid[1])
+        history = historical(transform(line, projection, interleaved=False), line.bounds, projection)
+        if history:
+            route["evidence"]["incidents"] = history
+        if local:
+            local_evidence = route.pop("local_evidence")
+            local_segments = route.pop("local_segments")
+            if corridor is None or local_evidence["lighting"]["coverage"] >= route["evidence"]["lighting"]["coverage"]:
+                route["segments"] = local_segments
+                route["evidence"]["lighting"] = local_evidence["lighting"]
+            if ("infrastructure" in local_evidence and
+                local_evidence["infrastructure"]["coverage"] >= route["evidence"].get("infrastructure", {}).get("coverage", 0)):
+                route["evidence"]["infrastructure"] = local_evidence["infrastructure"]
+    return candidates, "graph_weighted" if local else "provider_candidate_ranking"
+
+
+def analyse(origin, destination, preferences, departure):
+    start, end = origin["coordinates"], destination["coordinates"]
+    if distance(start, end) < 8:
+        raise ApiError("IDENTICAL_LOCATIONS", "Choose two different points at least 8 m apart.")
+    if abs(start[0]-end[0]) > 180:
+        raise ApiError("OUTSIDE_RANGE", "Cross-antimeridian corridor analysis is unavailable.", 422)
+    if distance(start, end) > 35_000:
+        raise ApiError("OUTSIDE_RANGE", "Choose points within 35 km for a walking analysis.", 422)
+    night, preference, detour = (preferences[k] for k in ("night_mode", "safety_preference", "max_detour"))
+    synthetic = current_app.config["DEMO_MODE"]
+    if synthetic:
+        candidates, strategy = demo.routes(start, end, preference, detour, night), "graph_weighted"
+    else:
+        candidates, strategy = live_candidates(start, end, departure, preferences)
+    for route in candidates:
+        route["id"] = hashlib.sha256(json.dumps(route["geometry"], sort_keys=True).encode()).hexdigest()[:24]
+        route["distance_km"] = round(route["distance_m"] / 1000, 2)
+        if synthetic:
+            route["evidence"]["weather"] = demo.sample("weather", 92, "Synthetic weather shared across routes.",
+                                                        values=dict(temperature_2m=23, precipitation=0, wind_speed_10m=8))
+            elements = [dict(type="node", lon=f["coordinates"][0], lat=f["coordinates"][1],
+                             tags=dict(name=f["name"], amenity=f["kind"])) for f in demo.FACILITIES]
+            route["facilities"] = facilities_near(elements, route["geometry"]["coordinates"])
+            route["lamps"] = demo.LAMPS
+        measurements = score(route.pop("evidence"), night, current_app.config)
+        warnings = []
+        lighting = measurements["indicators"][0]
+        if lighting["coverage"] < .65:
+            warnings.append("Lighting is unknown for a substantial part of this route.")
+        if lighting.get("unlit_m", 0):
+            warnings.append(f'{lighting["unlit_m"]} m of this route have mapped unlit tags.')
+        if measurements["indicators"][1]["score"] is None:
+            warnings.append("Historical incident data is unavailable for this corridor.")
+        if night:
+            warnings.append("Night analysis uses mapped lighting. Lighting may change or be out of service.")
+        if strategy == "graph_weighted" and len(candidates) == 1:
+            warnings.append("The walking graph returned one path within your detour limit.")
+        if strategy == "graph_weighted" and not synthetic:
+            warnings.append("The route starts and ends at nearby network nodes. Check access to those points.")
+        route.update(measurements, warnings=warnings, labels=[], algorithm_version=ALGORITHM_VERSION,
+                     data_sources=sorted({f["source"] for f in measurements["indicators"] if f["source"]}),
+                     favourable=[f["name"] for f in measurements["indicators"] if f["score"] is not None and f["score"] >= 75])
+    ordered, comparison, eligible = rank(candidates, preference, detour, current_app.config["MODERATE_CONFIDENCE"])
+    return dict(routes=ordered, comparison=comparison, eligible_count=eligible, origin=origin, destination=destination,
+                preferences=dict(preferences), mode="demo" if synthetic else "real",
+                strategy=strategy)
+
