@@ -1,7 +1,9 @@
 import {useEffect, useRef, useState} from 'react';
-import {CircleMarker, MapContainer, Polygon, Polyline, Popup, TileLayer, useMap, useMapEvents, ZoomControl} from 'react-leaflet';
+import {CircleMarker, MapContainer, Marker, Polygon, Polyline, Popup, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl} from 'react-leaflet';
+import {divIcon} from 'leaflet';
 import {Crosshair, Layers3, Maximize, Minimize, LocateFixed, MapPin} from 'lucide-react';
 import 'leaflet/dist/leaflet.css';
+import {shopStatusLabel} from './shopHours';
 
 const demoCenter = [12.9778, 77.5981];
 const liveCenter = [20.59, 78.96];
@@ -26,8 +28,12 @@ const roads = [
 ];
 const creek = [[12.970,77.580],[12.9747,77.589],[12.9731,77.594],[12.9734,77.599],[12.9723,77.603],[12.9733,77.613]];
 const colours = ['#138974','#6e7ea0','#8594a7'];
+const shopIcons = Object.fromEntries(['open','closed','unknown'].map(status => [status, divIcon({
+  className:'shop-pin shop-' + status, iconSize:[26,26],iconAnchor:[13,13],popupAnchor:[0,-13],
+  html:'<span aria-hidden="true"></span>',
+})]));
 
-function MapState({points, picking, onPick, onMap, current, demo, reportMode}) {
+function MapState({points, picking, onPick, onMap, current, demo, reportMode, focusedShop}) {
   const map = useMapEvents({click: ({latlng}) => {
     if (picking && onPick) onPick([latlng.lng, latlng.lat]);
   }});
@@ -43,6 +49,9 @@ function MapState({points, picking, onPick, onMap, current, demo, reportMode}) {
     if (current && !points.length && !reportMode && !demo) map.setView(ll(current), 15);
   }, [map, current, points, reportMode, demo]);
   useEffect(() => {
+    if (focusedShop) map.setView(ll(focusedShop.coordinates), Math.max(map.getZoom(),16));
+  }, [map,focusedShop]);
+  useEffect(() => {
     if (!window.ResizeObserver) return;
     const observer = new ResizeObserver(() => map.invalidateSize({pan:false}));
     observer.observe(map.getContainer());
@@ -52,13 +61,17 @@ function MapState({points, picking, onPick, onMap, current, demo, reportMode}) {
 }
 
 export default function MapView({demo = false, muted = false, routes = [], selected, onSelect, origin, destination, current,
-  picking, onPick, reports = [], points = [], night, reportMode = false, facilities = []}) {
+  picking, onPick, reports = [], points = [], night, reportMode = false, facilities = [], shops = [], focusedShop}) {
   const [map, setMap] = useState(null);
   const [expanded, setExpanded] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
   const [tileError, setTileError] = useState(false);
   const [layers, setLayers] = useState({facilities:true, lamps:false, lighting:true, reports:true});
+  const [shopFilter,setShopFilter] = useState('all');
   const wrap = useRef(null);
+  useEffect(() => {
+    if (focusedShop) setShopFilter(filter => filter === focusedShop.status ? filter : 'all');
+  }, [focusedShop]);
   useEffect(() => {
     const sync = () => setExpanded(document.fullscreenElement === wrap.current);
     document.addEventListener('fullscreenchange', sync);
@@ -84,6 +97,7 @@ export default function MapView({demo = false, muted = false, routes = [], selec
   }, [expanded]);
   const sorted = [...routes.filter(r => r.id !== selected?.id), ...routes.filter(r => r.id === selected?.id)];
   const plottedFacilities = selected?.facilities || facilities;
+  const plottedShops = shops.filter(shop => shopFilter === 'all' || shopFilter === shop.status);
   return <div className={'map-frame' + (expanded ? ' expanded' : '') + (muted ? ' map-muted' : '') + (picking ? ' picking' : '')} ref={wrap}>
     <MapContainer center={demo ? demoCenter : liveCenter} zoom={demo ? 15 : 5} zoomControl={false} scrollWheelZoom={false}
       preferCanvas={false} className={'leaflet-shell' + (demo ? ' demo-map' : '')}>
@@ -95,7 +109,7 @@ export default function MapView({demo = false, muted = false, routes = [], selec
         {routes.map(route => <Polyline key={'demo-path-' + route.id} positions={route.geometry.coordinates.map(ll)}
           pathOptions={{color:'#fffffff0',weight:12,opacity:1,interactive:false}}/>)}
       </> : <TileLayer url={tileUrl} attribution={tileAttribution} eventHandlers={{tileerror:() => setTileError(true), tileload:() => setTileError(false)}} />}
-      <MapState {...{points, picking, onPick, current, demo, reportMode}} onMap={setMap} />
+      <MapState {...{points, picking, onPick, current, demo, reportMode, focusedShop}} onMap={setMap} />
       <ZoomControl position="bottomright" />
       {sorted.map(route => {
         const active = route.id === selected?.id;
@@ -118,22 +132,34 @@ export default function MapView({demo = false, muted = false, routes = [], selec
       </CircleMarker>)}
       {layers.lamps && selected?.lamps.map((position,i) => <CircleMarker key={i} center={ll(position)} radius={4}
         pathOptions={{fillColor:'#ffd15f',fillOpacity:1,color:'#956215',weight:1}}><Popup>Mapped street lamp · operation unverified</Popup></CircleMarker>)}
+      {plottedShops.map(shop => <Marker key={shop.id} position={ll(shop.coordinates)} icon={shopIcons[shop.status]}
+        title={shop.name + ' · ' + shopStatusLabel(shop.status)} riseOnHover>
+        {shop.id === focusedShop?.id && <Tooltip permanent direction="top">{shop.name}</Tooltip>}
+        <Popup><strong>{shop.name}</strong><br/>{shopStatusLabel(shop.status)} · {shop.distance_m} m from route
+          {shop.hours && <><br/>Published hours: {shop.hours}</>}</Popup>
+      </Marker>)}
       {layers.reports && reports.filter(report => !['expired','rejected'].includes(report.status)).map(report =>
         <CircleMarker key={report.id} center={ll(report.coordinates)} radius={6} pathOptions={{fillColor:'#be741c',fillOpacity:1,color:'#fff',weight:2}}>
           <Popup><strong>{report.category}</strong><br/>{report.status === 'verified' ? 'Verified community report' : 'Unverified community report'}</Popup>
         </CircleMarker>)}
     </MapContainer>
-    <div className="map-label"><MapPin size={16}/>{picking ? 'Click the map to place a point' : demo ? 'Illustrative district' : 'Walking map'}</div>
+    <div className="map-label"><MapPin size={16}/>{picking ? 'Click the map to place a point' : demo ? 'Illustrative district' : 'Route map'}</div>
+    {shops.length > 0 && <button type="button" className="map-shop-filter" aria-pressed={shopFilter === 'open'}
+      onClick={() => setShopFilter(shopFilter === 'open' ? 'all' : 'open')}>Open shops only</button>}
     <div className="map-tools">
       <button type="button" className="map-button" onClick={() => setLayersOpen(!layersOpen)} aria-label="Map layers" aria-expanded={layersOpen}><Layers3 size={19}/></button>
       <button type="button" className="map-button" onClick={recenter} aria-label="Fit route bounds"><Crosshair size={19}/></button>
       <button type="button" className="map-button" onClick={fullscreen} aria-label={expanded ? 'Exit fullscreen' : 'Fullscreen map'}>{expanded ? <Minimize size={19}/> : <Maximize size={19}/>}</button>
-      {layersOpen && <div className="layer-menu">{[['facilities','Emergency facilities'],['lamps','Mapped street lamps'],['lighting','Night lighting overlay'],['reports','Community reports']].map(([key,name]) =>
+      {layersOpen && <div className="layer-menu">{shops.length > 0 && <label>Shops
+        <select aria-label="Shop map filter" value={shopFilter} onChange={event => setShopFilter(event.target.value)}>
+          <option value="all">All mapped</option><option value="open">Open by hours</option><option value="closed">Closed by hours</option><option value="unknown">Unknown hours</option><option value="hidden">Hide shops</option>
+        </select></label>}{[['facilities','Emergency facilities'],['lamps','Mapped street lamps'],['lighting','Night lighting overlay'],['reports','Community reports']].map(([key,name]) =>
         <label key={key}><input type="checkbox" checked={layers[key]} onChange={event => setLayers({...layers,[key]:event.target.checked})}/>{name}</label>)}</div>}
     </div>
     <div className="map-legend">
       <span><i className="legend-selected"></i>Selected</span><span><i className="legend-alternate"></i>Alternative</span>
       {night && <><span><i className="legend-unlit"></i>Mapped unlit</span><span><i className="legend-unknown"></i>Unknown lighting</span></>}
+      {shops.length > 0 && shopFilter !== 'hidden' && <><span><i className="legend-shop open"/>Open by hours</span><span><i className="legend-shop closed"/>Closed by hours</span><span><i className="legend-shop unknown"/>Hours unknown</span></>}
     </div>
     {tileError && !demo && <div className="map-tile-error" role="status"><LocateFixed size={16}/> Base map tiles are temporarily unavailable.</div>}
   </div>;

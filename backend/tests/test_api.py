@@ -215,3 +215,59 @@ def test_footfall_rejects_old_and_deduplicates_minute_readings(app, monkeypatch)
     assert summary["interval"] == "minute"
     assert [item["count"] for item in summary["sensors"]] == [21]
 
+
+@pytest.mark.parametrize(("travel_mode", "costing"), [
+    ("bicycle", "bicycle"), ("motorbike", "motorcycle"), ("cab", "auto"),
+])
+def test_road_modes_use_provider_profiles_and_show_shops(app, client, mutation, monkeypatch, travel_mode, costing):
+    origin = dict(name="Bengaluru", coordinates=[77.6,12.97])
+    destination = dict(name="Mysuru", coordinates=[76.65,12.31])
+    geometry = dict(type="LineString", coordinates=[origin["coordinates"], destination["coordinates"]])
+    app.config.update(DEMO_MODE=False)
+    def fetch(provider, url, **kwargs):
+        assert provider == "Valhalla"
+        assert json.loads(kwargs["params"]["json"])["costing"] == costing
+        return {"routes":[dict(geometry=geometry,distance=142000,duration=8900)]}, None, False
+    def shops(paths):
+        assert paths == [geometry["coordinates"]]
+        record = dict(type="node",id=13,lon=77.6,lat=12.97,tags=dict(shop="bakery",name="Baker",opening_hours="24/7"))
+        return [record], "2026-12-01T06:15:00Z", False, "2026-12-01T06:00:00Z", [True]
+    monkeypatch.setattr(providers,"fetch",fetch)
+    monkeypatch.setattr(providers,"overpass_route_shops",shops)
+    data = client.post("/api/routes",json=dict(origin=origin,destination=destination,travel_mode=travel_mode),headers=mutation).json["data"]
+    assert data["travel_mode"] == travel_mode and data["strategy"] == "road_routing"
+    route = data["routes"][0]
+    assert route["distance_m"] == 142000 and route["observed_score"] is None and route["indicators"] == []
+    osm = route["route_context"]["osm"]
+    assert osm["sampled"] and osm["residential_buildings"] is None
+    assert osm["shop_markers"][0]["hours"] == "24/7"
+    saved = client.post("/api/saved-routes",json={"route_id":route["id"]},headers=mutation)
+    assert saved.status_code == 201
+    assert client.get("/api/saved-routes").json["data"][0]["travel_mode"] == travel_mode
+
+
+def test_travel_mode_validation_and_offline_scope(client, mutation):
+    assert client.post("/api/routes",json={**trip(),"travel_mode":"airplane"},headers=mutation).json["error"]["code"] == "INVALID_TRAVEL_MODE"
+    assert client.post("/api/routes",json={**trip(),"travel_mode":"cab"},headers=mutation).json["error"]["code"] == "LIVE_MODE_REQUIRED"
+
+
+def test_shop_sampling_stays_bounded_on_long_routes(app, monkeypatch):
+    def snapshot(query, **kwargs):
+        assert query.count("around:150") == 8
+        assert len(query) < 2400
+        return {"elements":[]}, None, False
+    monkeypatch.setattr(providers,"osm_snapshot",snapshot)
+    with app.app_context():
+        assert providers.overpass_route_shops([[[77.6,12.97],[76.65,12.31]]])[-1] == [True]
+
+
+def test_shop_provider_failure_uses_compact_area_lookup(app, monkeypatch):
+    def snapshot(query, **kwargs):
+        if "around:150" in query:
+            raise ApiError("PROVIDER_UNAVAILABLE", "Unavailable", 503)
+        assert query.count("around:260") == 6
+        return {"elements":[]}, None, False
+    monkeypatch.setattr(providers,"osm_snapshot",snapshot)
+    with app.app_context():
+        assert providers.overpass_route_shops([[[77.6,12.97],[77.61,12.98]]])[-1] == [True]
+

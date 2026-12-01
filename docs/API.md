@@ -23,5 +23,7 @@ A place is `{"name":"Juniper Library","coordinates":[77.5918,12.9773]}`. All coo
 
 Real routes also return `routing_source` and `route_context`. Its `osm`, `footfall` and `incident_reports` entries are independently nullable and include source and retrieval timestamps when present. Shop and residential building counts, published hourly footfall and monthly anonymised report totals are informational and do not affect the safety score.
 
+Pass `travel_mode` as `walk` (default), `bicycle`, `motorbike` or `cab`. Non-walking requests use the corresponding Valhalla profile and return time-ranked alternatives with shop context. In `route_context.osm.shop_markers`, each returned shop has coordinates, straight-line distance from the route and its raw OpenStreetMap opening-hours tag when available. A `sampled` flag identifies bounded coverage on long routes.
+
 Route responses contain ordered `routes`, common evidence `comparison` with shared factor keys and scores, `strategy`, `mode` and `eligible_count`. Each route includes its stable geometry ID, GeoJSON LineString, walking metres/kilometres/seconds, additional distance/time, classification, favourable indicators, warnings, facility proximity, sources, and timestamp. `observed_score` and `ranking_score` are 0–100 or null. `confidence` and `data_coverage` are 0–1. Each factor has separate weight, effective weight, coverage, reliability, timestamps, type, source and explanation.
 

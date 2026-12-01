@@ -1,5 +1,28 @@
 @import "tailwindcss";
 
+.transport-picker {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-bottom:.65rem}
+.transport-picker button {display:grid;justify-items:center;align-content:center;min-height:48px;gap:3px;padding:4px 1px;
+  border:1px solid var(--line);border-radius:8px;background:var(--soft);color:var(--muted);font-size:.68rem;font-weight:700}
+.transport-picker button[aria-pressed="true"] {border-color:var(--teal);background:var(--mint);color:var(--teal)}
+.map-shop-filter {position:absolute;z-index:510;top:54px;left:12px;padding:.4rem .55rem;border-radius:8px;
+  border:1px solid var(--line);color:var(--ink);background:var(--surface);box-shadow:0 2px 7px #163d2727;font-size:.74rem;font-weight:700}
+.map-shop-filter[aria-pressed="true"] {background:#087969;color:white;border-color:#087969}
+.map-shop-filter ~ .map-tile-error {top:94px}
+.shop-pin {--shop-colour:#566375;background:var(--shop-colour);border:2px solid white;border-radius:7px;color:white;
+  display:grid;place-items:center;box-shadow:0 2px 6px #17251a80}
+.shop-pin span {width:12px;height:8px;border:1px solid white;border-top:3px double white;border-radius:1px;margin-top:2px}
+.shop-pin.shop-open,.legend-shop.open,.shop-status.open {--shop-colour:#087969}
+.shop-pin.shop-closed,.legend-shop.closed,.shop-status.closed {--shop-colour:#9b3f29}
+.shop-pin.shop-unknown,.legend-shop.unknown,.shop-status.unknown {--shop-colour:#566375}
+.map-legend i.legend-shop {width:8px;height:8px;border:0;border-radius:2px;background:var(--shop-colour)}
+.shop-list {display:grid;gap:3px;max-height:250px;overflow:auto;padding:2px}
+.shop-list button {width:100%;display:flex;gap:.45rem;align-items:center;text-align:left;color:var(--ink);
+  padding:.42rem;border:1px solid var(--line);border-radius:7px;background:var(--soft)}
+.shop-list button:hover {border-color:var(--teal)}
+.shop-list strong,.shop-list small {display:block}
+.shop-list small {margin-top:.13rem;color:var(--muted)}
+.shop-status {padding:3px;border-radius:6px;color:white;background:var(--shop-colour,#566375)}
+
 :root {
   font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
   --bg:#f5f8f4; --surface:#fff; --soft:#f2f6f2; --ink:#122520; --muted:#526760;

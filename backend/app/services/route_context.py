@@ -24,9 +24,10 @@ def route_distance(points):
     return lambda point: line.distance(Point(projection(*point)))
 
 
-def neighbourhood(elements, points, retrieved_at, stale, data_at=None):
+def neighbourhood(elements, points, retrieved_at, stale, data_at=None, radius=60, sampled=False, shops_only=False):
     nearby = route_distance(points)
-    counts = {"shops": 0, "shops_with_hours": 0, "residential_buildings": 0}
+    counts = {"shops": 0, "shops_with_hours": 0, "residential_buildings": None if shops_only else 0}
+    shops = []
     seen = set()
     for item in elements:
         kind = (item.get("type"), item.get("id"))
@@ -34,16 +35,24 @@ def neighbourhood(elements, points, retrieved_at, stale, data_at=None):
         if not (tags.get("shop") or tags.get("building") in RESIDENTIAL) or kind in seen:
             continue
         point = point_of(item)
-        if not point or nearby(point) > 60:
+        if not point:
+            continue
+        metres = nearby(point)
+        if metres > radius:
             continue
         seen.add(kind)
         if tags.get("shop") not in (None, "no", "vacant", "closed"):
             counts["shops"] += 1
             counts["shops_with_hours"] += bool(tags.get("opening_hours"))
-        if tags.get("building") in RESIDENTIAL:
+            category = tags["shop"].replace("_", " ")[:80]
+            shops.append(dict(id=f"{kind[0]}-{kind[1]}", name=(tags.get("name") or category.title())[:160],
+                              category=category, coordinates=point, distance_m=round(metres),
+                              hours=tags.get("opening_hours", "")[:300]))
+        if not shops_only and tags.get("building") in RESIDENTIAL:
             counts["residential_buildings"] += 1
-    return dict(counts, radius_m=60, source="OpenStreetMap contributors", observed_at=data_at,
-                retrieved_at=retrieved_at, stale=stale)
+    shops.sort(key=lambda shop: (not shop["hours"], shop["distance_m"], shop["name"]))
+    return dict(counts, radius_m=radius, source="OpenStreetMap contributors", observed_at=data_at,
+                retrieved_at=retrieved_at, stale=stale, shop_markers=shops[:160], sampled=sampled)
 
 
 def melbourne_area(center):

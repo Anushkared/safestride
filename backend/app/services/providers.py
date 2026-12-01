@@ -19,6 +19,8 @@ _interval = {"Nominatim": 1.1, "Overpass": 1.1, "OpenRouteService": .5, "Open-Me
 _locks = {name: threading.Lock() for name in _interval}
 _next = {name: 0 for name in _locks}
 _single_attempt = {"Nominatim", "Valhalla", "Overpass", "Melbourne Open Data", "Police UK"}
+COSTING = {"walk": "pedestrian", "bicycle": "bicycle", "motorbike": "motorcycle", "cab": "auto"}
+MODE_LIMIT_KM = {"walk": 35, "bicycle": 200, "motorbike": 500, "cab": 500}
 
 
 def fetch(provider, url, *, ttl, allow_stale=True, method="GET", private=False, volatile=False, **kwargs):
@@ -54,8 +56,12 @@ def fetch(provider, url, *, ttl, allow_stale=True, method="GET", private=False, 
                     if code in (2009, 2010):
                         raise ApiError("ROUTE_NOT_FOUND", "The pedestrian provider could not connect these points.", 422)
                     raise ApiError("PROVIDER_REJECTED", "The walking provider rejected this route request.", 502)
-                if provider == "Valhalla" and response.status_code == 400 and response.json().get("error_code") in (170, 171, 442):
-                    raise ApiError("ROUTE_NOT_FOUND", "The pedestrian provider could not connect these points.", 422)
+                if provider == "Valhalla" and response.status_code == 400:
+                    code = response.json().get("error_code")
+                    if code in (170, 171, 442):
+                        raise ApiError("ROUTE_NOT_FOUND", "The routing provider could not connect these points for this travel mode.", 422)
+                    if code in (150, 154, 157):
+                        raise ApiError("OUTSIDE_RANGE", "The routing provider cannot process a trip this large.", 422)
                 response.raise_for_status()
                 payload = response.json()
                 if provider == "Overpass" and payload.get("remark"):
@@ -146,9 +152,11 @@ def ors_directions(start, end):
             and item.get("properties", {}).get("summary", {}).get("distance", 0) > 0]
 
 
-def valhalla_directions(start, end):
+def valhalla_directions(start, end, travel_mode="walk"):
     config = current_app.config
-    options = dict(locations=[dict(lon=lon, lat=lat) for lon, lat in (start, end)], costing="pedestrian",
+    if not config["VALHALLA_URL"]:
+        raise ApiError("ROUTING_SETUP", "Configure Valhalla to route this travel mode.", 503)
+    options = dict(locations=[dict(lon=lon, lat=lat) for lon, lat in (start, end)], costing=COSTING[travel_mode],
                    format="osrm", shape_format="geojson", directions_type="none", alternates=2)
     payload, _, _ = fetch("Valhalla", config["VALHALLA_URL"], ttl=120, private=True, volatile=True,
                           allow_stale=False, params={"json": json.dumps(options, separators=(",", ":"))},
@@ -217,6 +225,46 @@ def overpass_corridor(points):
         except ApiError:
             observed = None
     return data.get("elements", []), stamp, stale, observed
+
+
+def overpass_route_shops(paths):
+    from shapely import LineString
+    from shapely.ops import substring
+
+    clauses = []
+    fallback = []
+    sampled = []
+    for points in paths:
+        line = LineString(points).simplify(.00035)
+        large = sum(distance(a, b) for a, b in zip(points, points[1:])) > 8_000 or len(line.coords) > 120
+        sampled.append(large)
+        if large:
+            window = min(.004, line.length / 16)
+            sections = [substring(line, max(0, at-window), min(line.length, at+window))
+                        for at in (line.length * i / 7 for i in range(8))]
+        else:
+            sections = [line]
+        for section in sections:
+            coords = list(section.coords)
+            if large and len(coords) > 7:
+                coords = [section.interpolate(i/6, normalized=True).coords[0] for i in range(7)]
+            path = ",".join(f"{lat:.5f},{lon:.5f}" for lon, lat in coords)
+            clauses.append(f'nwr["shop"]["shop"!~"^(no|vacant|closed)$"](around:150,{path});')
+        for i in range(6):
+            lon, lat = line.interpolate(i/5, normalized=True).coords[0]
+            fallback.append(f'nwr["shop"]["shop"!~"^(no|vacant|closed)$"](around:260,{lat:.5f},{lon:.5f});')
+    def query(items):
+        return "[out:json][timeout:10][maxsize:33554432];(" + "".join(items) + ");out center;"
+    detailed = query(clauses)
+    if len(urlencode({"data": detailed})) < 6200:
+        try:
+            data, stamp, stale = osm_snapshot(detailed, point=paths[0][0])
+            return data["elements"], stamp, stale, data.get("osm3s", {}).get("timestamp_osm_base"), sampled
+        except ApiError:
+            pass
+    data, stamp, stale = osm_snapshot(query(fallback), point=paths[0][0])
+    sampled = [True] * len(paths)
+    return data["elements"], stamp, stale, data.get("osm3s", {}).get("timestamp_osm_base"), sampled
 
 
 def weather(point, departure):

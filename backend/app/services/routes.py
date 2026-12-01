@@ -6,6 +6,7 @@ from flask import current_app
 from shapely import LineString, transform
 
 from ..config import ALGORITHM_VERSION
+from ..models import iso, utc
 from ..validation import ApiError, distance
 from . import demo, providers
 from .local_network import local_candidates
@@ -94,16 +95,43 @@ def live_candidates(start, end, departure, preferences):
     return candidates, "graph_weighted" if local else "provider_candidate_ranking"
 
 
-def analyse(origin, destination, preferences, departure):
+def road_routes(origin, destination, travel_mode):
+    candidates = distinct(providers.valhalla_directions(origin["coordinates"], destination["coordinates"], travel_mode))
+    if not candidates:
+        raise ApiError("ROUTE_NOT_FOUND", "No routes were returned for this travel mode.", 422)
+    candidates.sort(key=lambda route: (route["duration_s"], route["distance_m"]))
+    paths = [route["geometry"]["coordinates"] for route in candidates]
+    mapped = in_context(current_app._get_current_object(), providers.overpass_route_shops, paths)
+    timestamp = iso(utc())
+    for index, route in enumerate(candidates):
+        osm = neighbourhood(mapped[0], paths[index], *mapped[1:4], radius=150, sampled=mapped[4][index],
+                            shops_only=True) if mapped else None
+        identifier = hashlib.sha256(json.dumps([travel_mode,route["geometry"]],sort_keys=True).encode()).hexdigest()[:24]
+        route.update(id=identifier, travel_mode=travel_mode, distance_km=round(route["distance_m"]/1000,2),
+                     additional_time_s=round(route["duration_s"]-candidates[0]["duration_s"]),
+                     labels=["Quickest of returned routes"] if index == 0 else [], analysis_timestamp=timestamp,
+                     observed_score=None, ranking_score=None, confidence=0, data_coverage=0, indicators=[],
+                     classification="", favourable=[], warnings=[], segments=[], lamps=[], facilities=[],
+                     route_context=dict(osm=osm, footfall=None, incident_reports=None))
+    return dict(routes=candidates, origin=origin, destination=destination, mode="real", travel_mode=travel_mode,
+                strategy="road_routing", eligible_count=len(candidates), comparison=None)
+
+
+def analyse(origin, destination, preferences, departure, travel_mode="walk"):
     start, end = origin["coordinates"], destination["coordinates"]
     if distance(start, end) < 8:
         raise ApiError("IDENTICAL_LOCATIONS", "Choose two different points at least 8 m apart.")
     if abs(start[0]-end[0]) > 180:
         raise ApiError("OUTSIDE_RANGE", "Cross-antimeridian corridor analysis is unavailable.", 422)
-    if distance(start, end) > 35_000:
-        raise ApiError("OUTSIDE_RANGE", "Choose points within 35 km for a walking analysis.", 422)
+    limit = providers.MODE_LIMIT_KM[travel_mode]
+    if distance(start, end) > limit*1000:
+        raise ApiError("OUTSIDE_RANGE", f"Choose points within {limit} km for this travel mode.", 422)
     night, preference, detour = (preferences[k] for k in ("night_mode", "safety_preference", "max_detour"))
     synthetic = current_app.config["DEMO_MODE"]
+    if travel_mode != "walk":
+        if synthetic:
+            raise ApiError("LIVE_MODE_REQUIRED", "Bicycle, motorbike and cab routing require live mode.", 422)
+        return road_routes(origin, destination, travel_mode)
     if synthetic:
         candidates, strategy = demo.routes(start, end, preference, detour, night), "graph_weighted"
     else:
@@ -118,6 +146,8 @@ def analyse(origin, destination, preferences, departure):
                              tags=dict(name=f["name"], amenity=f["kind"])) for f in demo.FACILITIES]
             route["facilities"] = facilities_near(elements, route["geometry"]["coordinates"])
             route["lamps"] = demo.LAMPS
+            osm = neighbourhood(demo.SHOPS, route["geometry"]["coordinates"], iso(utc()), False, shops_only=True)
+            route["route_context"] = dict(osm=dict(osm,source="Illustrative shop fixtures"), footfall=None, incident_reports=None)
         measurements = score(route.pop("evidence"), night, current_app.config)
         warnings = []
         lighting = measurements["indicators"][0]
@@ -139,5 +169,5 @@ def analyse(origin, destination, preferences, departure):
     ordered, comparison, eligible = rank(candidates, preference, detour, current_app.config["MODERATE_CONFIDENCE"])
     return dict(routes=ordered, comparison=comparison, eligible_count=eligible, origin=origin, destination=destination,
                 preferences=dict(preferences), mode="demo" if synthetic else "real",
-                strategy=strategy)
+                strategy=strategy, travel_mode=travel_mode)
 

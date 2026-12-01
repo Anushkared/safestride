@@ -63,7 +63,9 @@ Open [SafeStride in Chrome](http://127.0.0.1:8080/). The same server serves the 
 
 Set `DEMO_MODE=false` and restart Flask. In **Explore routes**, select **Try a Bengaluru walk** for a public example, or search, enter coordinates or pick two map points. Live walking works through Valhalla's pedestrian profile without an API key for light local testing. A configured `ORS_API_KEY` selects OpenRouteService first. A curated pedestrian network configured through `LOCAL_NETWORK_GEOJSON` takes precedence within its connected coverage. Configure your own routing and geocoding endpoints for heavier traffic.
 
-Real mode shows mapped lamps, shops and residential building counts near the route. The app requests current published snapshots on demand and shows the data and retrieval timestamps when available. Melbourne minute-by-minute footfall and Police UK monthly incident data appear on supported routes as separate context. Older published hourly Melbourne data can fill gaps with explicit times. The app marks missing sources as unavailable. See [data sources](docs/DATA_SOURCES.md) for coverage, refresh intervals, and operator policies.
+Real mode supports walking, cycling, motorbikes and cabs. The app accepts endpoints up to 35 km apart for walking, 200 km for cycling, and 500 km for motorbikes and cabs, subject to routing-provider limits and network coverage. Cab uses the car route profile and returns a driving estimate. The offline demo supports walking.
+
+Mapped shops appear on the map with Open, Closed, or Hours unknown markers. The Open filter uses published weekly schedules and the shop's local time. Holiday, seasonal and other complex tags remain unknown. Shop pins show straight-line proximity. Longer trips check selected route sections, and the panel labels that coverage. The app refreshes map snapshots on demand and shows the data and retrieval timestamps when available. See [data sources](docs/DATA_SOURCES.md) for coverage and refresh intervals.
 
 To download timestamped public samples of the data from the repository root:
 

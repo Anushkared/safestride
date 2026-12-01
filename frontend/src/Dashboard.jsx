@@ -1,12 +1,14 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {ArrowDownUp, Bookmark, ChevronDown, CircleDot, Clock3, Footprints, LocateFixed, MapPin, MoonStar, Radio, Route, Search, Share2, SlidersHorizontal, X} from 'lucide-react';
+import {ArrowDownUp, Bike, Bookmark, Car, ChevronDown, CircleDot, Clock3, Footprints, LocateFixed, MapPin, MoonStar, Radio, Route, Search, Share2, SlidersHorizontal, X} from 'lucide-react';
 import {Link, useLocation} from 'react-router-dom';
 import {Disclaimer, useApp} from './App';
 import Analysis, {scoreLabel} from './Analysis';
 import MapView from './MapView';
 import {api, geolocate, km, kolkataDeparture, mins, percent, pointParams, resolvePlaceInput, routeSummary, shareText} from './services';
+import {shopHoursStatus} from './shopHours';
 
 const names = {origin:'Starting point', destination:'Destination'};
+const tripModes = [['walk','Walk',Footprints],['bicycle','Bicycle',Bike],['motorbike','Motorbike',Route],['cab','Cab',Car]];
 const settingsOf = ({night_mode, safety_preference, max_detour}) => ({night_mode, safety_preference, max_detour});
 const bengaluru = {
   origin:{name:'Kasturba Road, Bengaluru', coordinates:[77.5981, 12.9758]},
@@ -42,15 +44,17 @@ function LocationField({field, text, chosen, change, choose, pick, picking, look
 }
 
 function RouteCard({route, index, active, onSelect, onDetail, onSave, onShare}) {
-  const title = route.labels.find(label => ['Safety-prioritised route','Shortest walking route','Shortest of returned routes','Balanced route'].includes(label)) || 'Walking alternative';
-  const extra = route.additional_time_s ? (route.additional_time_s > 0 ? '+' : '−') + mins(Math.abs(route.additional_time_s)) : 'Walking baseline';
+  const walking = !route.travel_mode || route.travel_mode === 'walk';
+  const Icon = tripModes.find(([key]) => key === (route.travel_mode || 'walk'))[2];
+  const title = route.labels.find(label => ['Safety-prioritised route','Shortest walking route','Shortest of returned routes','Balanced route','Quickest of returned routes'].includes(label)) || (walking ? 'Walking alternative' : 'Route alternative');
+  const extra = route.additional_time_s ? (route.additional_time_s > 0 ? '+' : '−') + mins(Math.abs(route.additional_time_s)) : (walking ? 'Walking baseline' : 'Time baseline');
   return <article className={'route-card' + (active ? ' chosen' : '')}>
     <button className="route-selection" type="button" aria-pressed={active} onClick={onSelect}>
-      <span className="route-icon"><Footprints size={18}/></span><span><strong>{title}</strong><small>Route {index + 1} · {route.classification}</small></span>
-      <span className="card-score">{scoreLabel(route.observed_score)}<small>{route.observed_score == null ? 'No score' : '/100'}</small></span>
+      <span className="route-icon"><Icon size={18}/></span><span><strong>{title}</strong><small>Route {index + 1}{walking && ' · ' + route.classification}</small></span>
+      {walking && <span className="card-score">{scoreLabel(route.observed_score)}<small>{route.observed_score == null ? 'No score' : '/100'}</small></span>}
     </button>
     <div className="route-meta"><span><Clock3 size={14}/>{mins(route.duration_s)}</span><span>{km(route.distance_m)}</span><span>{extra}</span></div>
-    <div className="route-evidence"><span>{percent(route.confidence)} confidence</span><span>{percent(route.data_coverage)} coverage</span></div>
+    {walking && <div className="route-evidence"><span>{percent(route.confidence)} confidence</span><span>{percent(route.data_coverage)} coverage</span></div>}
     {active && <div className="route-notes">
       {route.labels.filter(label => label !== title).map(label => <span key={label}>{label}</span>)}
       {route.favourable.length > 0 && <p>Favourable indicators: {route.favourable.join(', ')}.</p>}
@@ -68,6 +72,9 @@ export default function Dashboard() {
   const [fields, setFields] = useState({origin:null,destination:null});
   const [texts, setTexts] = useState({origin:'',destination:''});
   const [lookups, setLookups] = useState({});
+  const [travelMode,setTravelMode] = useState('walk');
+  const [focusedShop,setFocusedShop] = useState(null);
+  const [shopTime,setShopTime] = useState(() => new Date());
   const [result, setResult] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [controls, setControls] = useState(settingsOf(prefs));
@@ -98,12 +105,20 @@ export default function Dashboard() {
   const chosenGeometry = selected?.geometry;
   const points = useMemo(() => chosenGeometry?.coordinates || [fields.origin?.coordinates,fields.destination?.coordinates].filter(Boolean), [chosenGeometry,fields]);
   const mode = health?.mode;
+  const walking = travelMode === 'walk';
+  const modeLabel = tripModes.find(([key]) => key === travelMode)[1];
   const searching = Object.values(lookups).some(lookup => lookup.busy);
-  const currentDeparture = showDeparture ? depart : '';
-  const optionsId = JSON.stringify([controls,currentDeparture]);
+  const currentDeparture = walking && showDeparture ? depart : '';
+  const optionsId = JSON.stringify([controls,currentDeparture,travelMode]);
+  const shops = useMemo(() => (selected?.route_context?.osm?.shop_markers || []).map(shop =>
+    ({...shop,status:shopHoursStatus(shop,shopTime)})), [selected,shopTime]);
 
   useEffect(() => {setControls(settingsOf(prefs));}, [prefs.night_mode, prefs.safety_preference, prefs.max_detour]);
   useEffect(() => () => {pending.current?.abort();locationRevision.current++;}, []);
+  useEffect(() => {
+    const timer = setInterval(() => setShopTime(new Date()),60000);
+    return () => clearInterval(timer);
+  }, []);
   useEffect(() => {
     if (prefs.history_enabled || result) api('/history').then(setHistory).catch(() => {});
   }, [prefs.history_enabled, result]);
@@ -113,23 +128,24 @@ export default function Dashboard() {
     if (share && dialog && !dialog.open) dialog.showModal();
   }, [share]);
 
-  const loadRoutes = async (places, options, timing, variant = '/routes') => {
+  const loadRoutes = async (places, options, timing, variant = '/routes', transport = travelMode) => {
     if (!places.origin || !places.destination) {
       setError('Enter a starting point and destination.');
       return;
     }
-    if (showDeparture && !timing && variant === '/routes') {
+    if (transport === 'walk' && showDeparture && !timing && variant === '/routes') {
       setError('Choose a departure time, or select Leave now.');
       return;
     }
     pending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
-    lastOptions.current = JSON.stringify([options,timing]);
+    lastOptions.current = JSON.stringify([options,timing,transport]);
     setBusy(true); setError('');
+    setFocusedShop(null);
     try {
       const next = await api(variant, {method:'POST', signal:controller.signal,
-        data:{...places, preferences:options, departure:kolkataDeparture(timing)}});
+        data:{...places, preferences:options, travel_mode:transport, departure:kolkataDeparture(timing)}});
       if (!controller.signal.aborted) {setResult(next); setSelectedId(next.routes[0]?.id);}
     } catch (err) {
       if (!controller.signal.aborted) {setError(err.message); setResult(null);}
@@ -150,17 +166,26 @@ export default function Dashboard() {
     if (locations?.origin && locations.destination) {
       const places = {origin:locations.origin,destination:locations.destination};
       setFields(places);setTexts({origin:places.origin.name,destination:places.destination.name});
-      loadRoutes(places, settingsOf(prefs), '', '/routes/analyze');
+      const transport = tripModes.some(([key]) => key === saved?.travel_mode) && mode !== 'demo' ? saved.travel_mode : 'walk';
+      setTravelMode(transport);
+      loadRoutes(places, settingsOf(prefs), '', '/routes/analyze', transport);
     }
   }, [mode]);
 
   useEffect(() => {
-    if (!result || !fields.origin || !fields.destination || optionsId === lastOptions.current || (showDeparture && !depart)) return;
+    if (!result || !fields.origin || !fields.destination || optionsId === lastOptions.current || (walking && showDeparture && !depart)) return;
     const id = setTimeout(() => loadRoutes(fields, controls, currentDeparture, '/routes/analyze'), 325);
     return () => clearTimeout(id);
   }, [optionsId, result, fields, showDeparture, depart]);
 
-  const invalidate = () => {pending.current?.abort();setResult(null);setBusy(false);setError('');};
+  const invalidate = () => {pending.current?.abort();setResult(null);setBusy(false);setError('');setFocusedShop(null);};
+  const changeTravelMode = transport => {
+    if (transport === travelMode) return;
+    invalidate();
+    setLookups({});
+    awaitingChoice.current = false;
+    setTravelMode(transport);
+  };
   const update = (field, value, point) => {
     ++locationRevision.current;
     invalidate();
@@ -212,7 +237,7 @@ export default function Dashboard() {
     catch (err) {notify(err.message,true);}
   };
   const showDetails = id => {
-    setSelectedId(id);setShowAnalysis(true);
+    setSelectedId(id);setFocusedShop(null);setShowAnalysis(true);
     if (window.matchMedia('(max-width: 900px)').matches) setTimeout(() => analysisRef.current?.scrollIntoView({behavior:'smooth',block:'start'}), 50);
   };
   const applyHistory = trip => {
@@ -286,16 +311,25 @@ export default function Dashboard() {
     }
   };
   const summary = share && result ? routeSummary(result.origin,result.destination,share,result.mode,includeLocation ? current : null) : '';
+  const locateShop = shop => {
+    setFocusedShop({...shop});
+    if (window.matchMedia('(max-width: 900px)').matches) mapRegionRef.current?.scrollIntoView({block:'center'});
+  };
+  const selectRoute = id => {setSelectedId(id);setFocusedShop(null);};
 
   return <main id="main" className="dashboard">
     <div className="dashboard-head"><h1>Explore routes</h1>
-      <p>Compare walking time and the evidence available along each route.</p></div>
+      <p>Compare routes, travel times and shops along the way.</p></div>
     {health?.error && <div className="page-alert" role="alert">The SafeStride backend is unavailable.<button type="button" className="text-button" onClick={connect}>Retry connection</button></div>}
     <div className="dashboard-grid">
       <aside className="planner-panel" aria-labelledby="planner-heading">
-        <div className="panel-title"><div className="panel-icon"><Route size={20}/></div><div><h2 id="planner-heading">Plan a walk</h2><p>Choose your start and destination</p></div>
+        <div className="panel-title"><div className="panel-icon"><Route size={20}/></div><div><h2 id="planner-heading">Plan a {walking ? 'walk' : 'trip'}</h2><p>Choose your start and destination</p></div>
           <button type="button" className="icon-button collapse-control" aria-expanded={open} aria-label={open ? 'Collapse planner' : 'Expand planner'} onClick={() => setOpen(!open)}><ChevronDown size={19}/></button></div>
         <div className={'planner-content' + (open ? '' : ' collapsed')}>
+          <div className="transport-picker" role="group" aria-label="Travel mode">
+            {tripModes.map(([key,label,Icon]) => <button type="button" key={key} aria-pressed={travelMode === key}
+              disabled={mode === 'demo' && key !== 'walk'} onClick={() => changeTravelMode(key)}><Icon size={18}/>{label}</button>)}
+          </div>
           <div className="location-group">
             {Object.keys(names).map(field => <LocationField key={field} {...{field,picking}} text={texts[field]} chosen={fields[field]}
               change={value => update(field,value,null)} choose={point => chooseMatch(field,point)} disabled={!mode || busy || searching}
@@ -306,15 +340,16 @@ export default function Dashboard() {
             <button type="button" className="text-button location-use" onClick={useCurrent} disabled={locating}><LocateFixed size={16}/>{locating ? 'Getting location…' : 'Use my current location'}</button>
             <button type="button" className="swap-button" aria-label="Swap starting point and destination" onClick={swap}><ArrowDownUp size={17}/></button>
           </div>
-          <div className="planner-help">{mode === 'demo' ? 'Demo places: Juniper Library, Cedar Metro and Aster Commons.' : 'Enter two place names or coordinates, then find walking routes.'}
-            {mode === 'real' && <button type="button" className="text-button" disabled={busy || searching} onClick={() => applyHistory(bengaluru)}>Try a Bengaluru walk</button>}
+          <div className="planner-help">{mode === 'demo' ? 'Offline demo supports walking. Try Juniper Library, Cedar Metro or Aster Commons.' : 'Enter two place names or coordinates, then find routes.'}
+            {mode === 'real' && <button type="button" className="text-button" disabled={busy || searching} onClick={() => applyHistory(bengaluru)}>Try a Bengaluru {walking ? 'walk' : 'trip'}</button>}
           </div>
           {history.length > 0 && <details className="simple-details"><summary>Recent journeys</summary>{history.slice(0,5).map(trip =>
             <button className="text-button history-link" type="button" key={trip.id} onClick={() => applyHistory(trip)}>{trip.origin.name} → {trip.destination.name}</button>)}</details>}
-          <div className="night-card"><span className="night-icon"><MoonStar size={19}/></span><div><strong>Night Safety Mode</strong><small>Prioritise mapped lighting</small></div>
+          {walking && <div className="night-card"><span className="night-icon"><MoonStar size={19}/></span><div><strong>Night Safety Mode</strong><small>Prioritise mapped lighting</small></div>
             <button className="switch" type="button" role="switch" aria-checked={controls.night_mode} aria-label="Night Safety Mode"
-              onClick={() => setControls({...controls,night_mode:!controls.night_mode})}><span/></button></div>
+              onClick={() => setControls({...controls,night_mode:!controls.night_mode})}><span/></button></div>}
           <details className="simple-details planner-options"><summary><SlidersHorizontal size={15}/> Routing preferences</summary>
+            {walking && <>
             <label htmlFor="preference">Safety versus speed <strong>{Math.round(controls.safety_preference * 100)}%</strong></label>
             <input id="preference" type="range" min={0} max={1} step={.05} value={controls.safety_preference}
               onChange={e => setControls({...controls,safety_preference:Number(e.target.value)})}/>
@@ -325,32 +360,32 @@ export default function Dashboard() {
             <label htmlFor="departure">Departure</label>
             <select id="departure" value={showDeparture ? 'later' : 'now'} onChange={e => setShowDeparture(e.target.value === 'later')}>
               <option value="now">Leave now</option><option value="later">Choose departure time</option></select>
-            {showDeparture && <label>Departure time (Asia/Kolkata)<input type="datetime-local" value={depart} onChange={e => setDepart(e.target.value)}/></label>}
+            {showDeparture && <label>Departure time (Asia/Kolkata)<input type="datetime-local" value={depart} onChange={e => setDepart(e.target.value)}/></label>}</>}
             {mode !== 'demo' && <label className="check-row"><input type="checkbox" checked={india} onChange={e => setIndia(e.target.checked)}/> Prefer results in India</label>}
           </details>
           <button type="button" className="button primary full find-button" disabled={busy || searching || !mode} onClick={findRoutes}>
-            <Route size={18}/>{searching ? 'Finding locations…' : busy ? 'Analysing walking routes…' : 'Find walking routes'}</button>
+            <Route size={18}/>{searching ? 'Finding locations…' : busy ? 'Analysing routes…' : walking ? 'Find walking routes' : 'Find routes'}</button>
           {error && <p className="field-error" role="alert">{error}</p>}
           {busy && <div className="skeleton route-skeleton" aria-label="Analysing walking routes" role="status"/>}
           {result && <div className="results">
-            <div className="results-title"><h3>Walking alternatives</h3><span>{result.routes.length} found</span></div>
+            <div className="results-title"><h3>{walking ? 'Walking alternatives' : modeLabel + ' routes'}</h3><span>{result.routes.length} found</span></div>
             {result.eligible_count < result.routes.length && <p className="route-warning">Some routes exceed your detour limit.</p>}
             {result.routes.map((route,index) => <RouteCard key={route.id} {...{route,index}} active={route.id === selected?.id}
-              onSelect={() => setSelectedId(route.id)} onDetail={() => showDetails(route.id)} onSave={() => saveRoute(route)}
+              onSelect={() => selectRoute(route.id)} onDetail={() => showDetails(route.id)} onSave={() => saveRoute(route)}
               onShare={() => {setIncludeLocation(false);setShare(route);}} />)}
           </div>}
         </div>
       </aside>
-      <section className="map-region" aria-label="Interactive walking map" ref={mapRegionRef}>
-        {mode ? <MapView demo={mode === 'demo'} muted={prefs.map_theme === 'muted'} routes={result?.routes} selected={selected} onSelect={setSelectedId}
+      <section className="map-region" aria-label="Interactive route map" ref={mapRegionRef}>
+        {mode ? <MapView demo={mode === 'demo'} muted={prefs.map_theme === 'muted'} routes={result?.routes} selected={selected} onSelect={selectRoute}
           origin={fields.origin} destination={fields.destination} current={mode === 'demo' ? null : current} picking={picking} onPick={pick}
-          reports={reports} points={points} night={controls.night_mode}/> : <div className="map-frame skeleton" aria-label="Map unavailable until the backend connects"/>}
-        <div className="map-below"><span><Footprints size={16}/>{mode === 'demo' ? 'Offline demo map' : 'OpenStreetMap pedestrian view'}</span><span>{selected ? km(selected.distance_m) + ' · ' + mins(selected.duration_s) : 'Select two locations to begin'}</span></div>
+          reports={reports} points={points} night={walking && controls.night_mode} shops={shops} focusedShop={focusedShop}/> : <div className="map-frame skeleton" aria-label="Map unavailable until the backend connects"/>}
+        <div className="map-below"><span><MapPin size={16}/>{mode === 'demo' ? 'Offline demo map' : 'OpenStreetMap route view'}</span><span>{selected ? km(selected.distance_m) + ' · ' + mins(selected.duration_s) : 'Enter two locations to begin'}</span></div>
       </section>
       <div className="analysis-wrap" ref={analysisRef}>
         <button type="button" className="button outline full analysis-mobile-toggle" onClick={() => setShowAnalysis(!showAnalysis)} aria-expanded={showAnalysis}>
           {showAnalysis ? 'Hide route analysis' : 'Show route analysis'}<ChevronDown size={17}/></button>
-        <div className={showAnalysis ? 'analysis-content visible' : 'analysis-content'}><Analysis route={selected} {...{result,compare,setCompare}}/></div>
+        <div className={showAnalysis ? 'analysis-content visible' : 'analysis-content'}><Analysis route={selected} {...{result,compare,setCompare,shops,locateShop,modeLabel}}/></div>
       </div>
     </div>
     <div className="dashboard-footer"><Disclaimer/><Link to="/about">Data and privacy</Link></div>

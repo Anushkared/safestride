@@ -86,12 +86,12 @@ export default function Landing() {
     <section className="hero section-width">
       <div className="hero-copy"><div className="eyebrow"><span></span> PEDESTRIAN ROUTE PLANNER</div>
         <h1>Your Safety<br/>Matters.<br/><em>Every Step.</em></h1>
-        <p>Discover walking routes that consider more than distance. SafeStride analyses available lighting, pedestrian infrastructure, emergency facilities and environmental information to help you make informed walking decisions.</p>
+        <p>Plan a walk, bicycle ride, motorbike trip or cab journey. Compare travel times, find shops along the route, and review mapped safety evidence when walking.</p>
         <div className="hero-actions"><Link className="button primary" to="/routes"><Route size={19}/> Explore Safe Routes</Link><Link className="button outline" to="/routes">Get Started</Link></div>
       </div>
       <motion.div className="hero-visual" initial={reduce ? false : {opacity:0, y:12}} animate={{opacity:1, y:0}} transition={{duration:.55}}>
         <HeroMap />
-        <div className="hero-map-footer"><span><Footprints size={17}/> Walking directions</span><span><Activity size={17}/> Evidence-aware routing</span></div>
+        <div className="hero-map-footer"><span><Footprints size={17}/> Walking and road routes</span><span><Activity size={17}/> Evidence-aware walking routes</span></div>
       </motion.div>
     </section>
     <section id="how" className="how-section"><div className="section-width">

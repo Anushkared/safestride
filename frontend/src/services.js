@@ -17,7 +17,12 @@ export async function api(path, {method = 'GET', data, signal} = {}) {
 
 export const pointParams = ([lon, lat]) => new URLSearchParams({lon, lat}).toString();
 export const km = (metres) => (metres / 1000).toFixed(2) + ' km';
-export const mins = (seconds) => Math.max(1, Math.round(seconds / 60)) + ' min';
+export const mins = seconds => {
+  const minutes = Math.max(1,Math.round(seconds/60));
+  if (minutes < 60) return minutes + ' min';
+  const remaining = minutes % 60;
+  return Math.floor(minutes/60) + ' hr' + (remaining ? ' ' + remaining + ' min' : '');
+};
 export const percent = (value) => Math.round(value * 100) + '%';
 export const date = (value) => value ? new Intl.DateTimeFormat('en-IN', {dateStyle: 'medium', timeStyle: 'short'}).format(new Date(value)) : 'Unavailable';
 export const disclaimer = 'SafeStride provides comparative safety recommendations based on available information. It cannot guarantee personal safety. Always remain aware of your surroundings.';
@@ -103,8 +108,9 @@ export async function shareText(title, text) {
 }
 
 export function routeSummary(origin, destination, route, mode, coordinates) {
+  const modeLabel = {walk:'Walking', bicycle:'Bicycle', motorbike:'Motorbike', cab:'Cab'}[route.travel_mode || 'walk'];
   return [
-    mode === 'demo' ? 'SafeStride • Illustrative route snapshot' : 'SafeStride • Walking route snapshot',
+    mode === 'demo' ? 'SafeStride • Illustrative route snapshot' : 'SafeStride • ' + modeLabel + ' route snapshot',
     origin.name, destination.name, km(route.distance_m) + ' · about ' + mins(route.duration_s),
     coordinates ? 'Location snapshot: ' + coordinates[1].toFixed(5) + ', ' + coordinates[0].toFixed(5) : null,
   ].filter(Boolean).join('\n');

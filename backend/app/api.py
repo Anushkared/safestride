@@ -111,7 +111,10 @@ def analyse():
     saved_prefs = preferences()
     settings = validate_prefs(saved_prefs, value.get("preferences", {}))
     db.session.rollback()
-    result = routes.analyse(origin, destination, settings, departure(value.get("departure")))
+    travel_mode = value.get("travel_mode", "walk")
+    if not isinstance(travel_mode, str) or travel_mode not in providers.COSTING:
+        raise ApiError("INVALID_TRAVEL_MODE", "Choose Walk, Bicycle, Motorbike or Cab.")
+    result = routes.analyse(origin, destination, settings, departure(value.get("departure")), travel_mode)
     result["preferences"] = {key: settings[key] for key in ("night_mode", "safety_preference", "max_detour")}
     for route in result["routes"]:
         values = {k: route[k] for k in ("observed_score", "ranking_score", "confidence", "data_coverage")}
@@ -213,7 +216,7 @@ def saved():
     name = label(value.get("name", f'{origin["name"][:50]} to {destination["name"][:50]}'), "route name", 120)
     item = SavedRoutes(session_id=session["sid"], route_name=name, route_geometry=route["geometry"],
                        distance=route["distance_m"], duration=route["duration_s"],
-                       analysis_snapshot=dict(origin=origin, destination=destination, mode=mode(),
+                       analysis_snapshot=dict(origin=origin, destination=destination, mode=mode(), travel_mode=route.get("travel_mode", "walk"),
                                               analysed_at=route["analysis_timestamp"], observed_score=route["observed_score"],
                                               confidence=route["confidence"]))
     db.session.add(item)
@@ -266,7 +269,7 @@ def sources():
     return ok(dict(mode=mode(), sources=[
         dict(name="OpenStreetMap", purpose="Map, geocoding and mapped indicators", url="https://www.openstreetmap.org/copyright"),
         dict(name="OpenRouteService", purpose="Live walking geometry", url="https://playground.heigit.org/"),
-        dict(name="Valhalla", purpose="OpenStreetMap pedestrian routing", url="https://valhalla.github.io/valhalla/api/route/api-reference/"),
+        dict(name="Valhalla", purpose="OpenStreetMap routing for walking, cycling, motorbikes and cars", url="https://valhalla.github.io/valhalla/api/route/api-reference/"),
         dict(name="City of Melbourne", purpose="Published hourly footfall at participating sensors", url="https://data.melbourne.vic.gov.au/explore/dataset/pedestrian-counting-system-monthly-counts-per-hour/"),
         dict(name="Police UK", purpose="Monthly anonymised incident counts in supported areas", url="https://data.police.uk/about/"),
         dict(name="Open-Meteo", purpose="Live modelled weather", url="https://open-meteo.com/en/docs"),

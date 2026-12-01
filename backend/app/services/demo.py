@@ -19,6 +19,11 @@ FACILITIES = [
     dict(name="Cedar Medical Centre", kind="hospital", coordinates=[77.6022,12.9770]),
 ]
 LAMPS = [(77.5934,12.97955), (77.5959,12.9798), (77.5974,12.9798), (77.6001,12.9798), (77.6019,12.97965)]
+SHOPS = [
+    dict(type="node", id=1, lon=77.5982, lat=12.9800, tags=dict(name="Aster Corner Market", shop="convenience", opening_hours="24/7")),
+    dict(type="node", id=2, lon=77.6015, lat=12.9796, tags=dict(name="Cedar Cycle Shop", shop="bicycle", opening_hours="Mo-Sa 09:00-20:00")),
+    dict(type="node", id=3, lon=77.6039, lat=12.9786, tags=dict(name="Juniper Books", shop="books")),
+]
 
 
 def sample(key, value, explanation, coverage=1, **details):
