@@ -7,6 +7,7 @@ import MapView from './MapView';
 import {api, geolocate, km, kolkataDeparture, mins, percent, pointParams, resolvePlaceInput, routeSummary, shareText} from './services';
 import {shopHoursStatus} from './shopHours';
 import {googleDirectionsUrl} from './googleMaps';
+import {districtPresets} from './districtPresets';
 
 const names = {origin:'Starting point', destination:'Destination'};
 const tripModes = [['walk','Walk',Footprints],['bicycle','Bicycle',Bike],['motorbike','Motorbike',Route],['cab','Cab',Car]];
@@ -17,7 +18,7 @@ const cityExamples = [
   {city:'Davanagere', origin:{name:'Davanagere Railway Station', coordinates:[75.9195682,14.4679807]},
     destination:{name:'Old Bus Stand, Davanagere', coordinates:[75.9226834,14.4671079]}},
 ];
-const examplePlaces = cityExamples.flatMap(({origin, destination}) => [origin, destination]);
+const examplePlaces = [...cityExamples, ...districtPresets].flatMap(({origin, destination}) => [origin, destination]);
 const normaliseExampleName = name => name.toLowerCase().replace(/[,\s]+/g, ' ').trim();
 
 function LocationField({field, text, chosen, change, choose, pick, picking, lookup = {}, onSearch, onSubmit, disabled}) {
@@ -82,6 +83,8 @@ export default function Dashboard() {
   const [result, setResult] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
   const [controls, setControls] = useState(settingsOf(prefs));
+  const [districtId, setDistrictId] = useState(districtPresets[0].id);
+  const districtPreset = districtPresets.find(item => item.id === districtId) || districtPresets[0];
   const [depart, setDepart] = useState('');
   const [showDeparture, setShowDeparture] = useState(false);
   const [india, setIndia] = useState(true);
@@ -344,9 +347,25 @@ export default function Dashboard() {
             <button type="button" className="swap-button" aria-label="Swap starting point and destination" onClick={swap}><ArrowDownUp size={17}/></button>
           </div>
           <div className="planner-help">{mode === 'demo' ? 'Offline demo supports walking. Try Juniper Library, Cedar Metro or Aster Commons.' : 'Enter two place names or coordinates, then find routes. If several places match, choose from the results below that field.'}
-            {mode === 'real' && <div className="city-examples">{cityExamples.map(example =>
-              <button type="button" key={example.city} className="text-button" disabled={busy || searching}
-                onClick={() => applyHistory(example)}>Try {example.city}</button>)}</div>}
+            {mode === 'real' && <>
+              <div className="city-examples">{cityExamples.map(example =>
+                <button type="button" key={example.city} className="text-button" disabled={busy || searching}
+                  onClick={() => applyHistory(example)}>Try {example.city}</button>)}</div>
+              <div className="district-preset-row">
+                <select aria-label="Karnataka district preset" value={districtId} disabled={busy || searching}
+                  onChange={event => {
+                    const chosen = districtPresets.find(item => item.id === event.target.value);
+                    if (!chosen) return;
+                    setDistrictId(chosen.id);
+                    applyHistory(chosen);
+                  }}>
+                  {districtPresets.map(item => <option key={item.id} value={item.id}>{item.district} — {item.origin.name.split(',')[0]} → {item.destination.name.split(',')[0]}</option>)}
+                </select>
+                <button type="button" className="text-button" disabled={busy || searching} onClick={() => applyHistory(districtPreset)}>
+                  Try {districtPreset.district} {walking ? 'walk' : 'trip'}
+                </button>
+              </div>
+            </>}
           </div>
           {history.length > 0 && <details className="simple-details"><summary>Recent journeys</summary>{history.slice(0,5).map(trip =>
             <button className="text-button history-link" type="button" key={trip.id} onClick={() => applyHistory(trip)}>{trip.origin.name} → {trip.destination.name}</button>)}</details>}

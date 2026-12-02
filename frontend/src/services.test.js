@@ -1,4 +1,5 @@
 import {describe, expect, it, vi} from 'vitest';
+import {districtPresets} from './districtPresets';
 import {api, coordinatesFromText, geolocate, kolkataDeparture, resolvePlaceInput, routeSummary} from './services';
 
 describe('SafeStride client', () => {
@@ -51,5 +52,14 @@ describe('SafeStride client', () => {
       await expect(api('/routes',{method:'POST',data:{}})).rejects.toMatchObject({code:'PROVIDER_UNAVAILABLE',message:'Walking provider disconnected'});
       expect(mock.mock.calls[0][1].headers['X-SafeStride-Request']).toBe('1');
     } finally { vi.unstubAllGlobals(); }
+  });
+  it('provides verified Karnataka district presets with distinct coordinates', () => {
+    expect(districtPresets.length).toBe(14);
+    expect(new Set(districtPresets.map(item => item.id)).size).toBe(14);
+    for (const item of districtPresets) {
+      expect(item.origin.coordinates).toHaveLength(2);
+      expect(item.destination.coordinates).toHaveLength(2);
+      expect(item.origin.coordinates).not.toEqual(item.destination.coordinates);
+    }
   });
 });
