@@ -23,6 +23,8 @@ ranking = observed × confidence
 
 A zero denominator yields a null score. Below 50% confidence the classification is Insufficient data. At 50% or higher, 60 points is the moderate threshold. High additionally needs at least 80 points and 70% confidence. In Night Safety Mode high also needs 65% lighting coverage. These are configurable heuristics.
 
+The website displays overall route scores, adjusted rankings, and shared comparison scores on a 0–79 point scale. It multiplies the API score by 79/100 and rounds for display. Classification, ordering, confidence, and coverage use the original backend values.
+
 ```mermaid
 flowchart TD
     Input[Endpoints, time and preferences] --> Base[Get shortest walking baseline]

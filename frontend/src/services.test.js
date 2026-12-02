@@ -1,8 +1,15 @@
 import {describe, expect, it, vi} from 'vitest';
 import {districtPresets} from './districtPresets';
-import {api, coordinatesFromText, geolocate, kolkataDeparture, resolvePlaceInput, routeSummary, suggestPlaces} from './services';
+import {api, coordinatesFromText, formatRouteScore, geolocate, kolkataDeparture, resolvePlaceInput, routePoints, routeSummary, suggestPlaces} from './services';
 
 describe('SafeStride client', () => {
+  it('scales route scores below 80 and preserves missing scores', () => {
+    expect(routePoints(100)).toBe(79);
+    expect(formatRouteScore(86)).toBe('68/79');
+    expect(formatRouteScore(50)).toBe('40/79');
+    expect(formatRouteScore(null)).toBe('—');
+  });
+
   it('suggests cached places by partial name and city while removing duplicate pins', () => {
     const station = {name:'Railway Station',address:'Davanagere',coordinates:[75.9195,14.4679]};
     const other = {name:'Railway Station',address:'Bengaluru',coordinates:[77.57,12.98]};

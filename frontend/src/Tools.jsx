@@ -3,7 +3,7 @@ import {Bookmark, Copy, Crosshair, FileWarning, HeartPulse, MapPin, Phone, Radio
 import {Link} from 'react-router-dom';
 import {Disclaimer, useApp} from './App';
 import MapView from './MapView';
-import {api, coordinatesFromText, copyText, date, geolocate, km, mins, percent, pointParams, shareText} from './services';
+import {api, coordinatesFromText, copyText, date, formatRouteScore, geolocate, km, mins, percent, pointParams, shareText} from './services';
 
 function Page({Icon, kicker, title, intro, children}) {
   return <main id="main" className="page"><div className="page-head"><div className="eyebrow"><Icon size={17}/>{kicker}</div><h1>{title}</h1><p>{intro}</p></div>{children}</main>;
@@ -28,7 +28,7 @@ function Saved() {
     <div className="saved-list">{data?.map(item => <article className="page-card saved-item" key={item.id}>
       <div className="large-icon"><Bookmark size={23}/></div><div><h2>{item.name}</h2>
       <p>{km(item.distance_m)} · {mins(item.duration_s)} · {item.mode === 'demo' ? 'Illustrative trip' : 'Live-data snapshot'}</p>
-      <small>Originally analysed {date(item.analysed_at)}{item.observed_score != null ? ' · ' + Math.round(item.observed_score) + '/100 observed · ' + percent(item.confidence) + ' confidence' : ' · Score unavailable'}</small></div>
+      <small>Originally analysed {date(item.analysed_at)}{item.observed_score != null ? ' · ' + formatRouteScore(item.observed_score) + ' observed · ' + percent(item.confidence) + ' confidence' : ' · Score unavailable'}</small></div>
       <div className="saved-actions">{health?.mode === item.mode && <Link className="button outline" to="/routes" state={{trip:item}}>Reanalyse route</Link>}
         <button type="button" className="icon-button" aria-label={'Delete ' + item.name} onClick={async () => {
           try {await api('/saved-routes/' + item.id,{method:'DELETE'});await reload();notify('Saved route deleted.');} catch(err) {notify(err.message,true);}

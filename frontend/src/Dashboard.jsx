@@ -2,10 +2,10 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import {ArrowDownUp, Bike, Bookmark, Car, ChevronDown, CircleDot, Clock3, Footprints, LocateFixed, MapPin, MoonStar, Radio, Route, Search, Share2, SlidersHorizontal, X} from 'lucide-react';
 import {Link, useLocation} from 'react-router-dom';
 import {Disclaimer, useApp} from './App';
-import Analysis, {RouteDetails, scoreLabel} from './Analysis';
+import Analysis, {RouteDetails} from './Analysis';
 import DavanagereDirectory from './DavanagereDirectory';
 import MapView from './MapView';
-import {api, geolocate, km, kolkataDeparture, mins, percent, pointParams, resolvePlaceInput, routeSummary, shareText, suggestPlaces} from './services';
+import {api, geolocate, km, kolkataDeparture, mins, percent, pointParams, resolvePlaceInput, ROUTE_SCORE_MAX, routePoints, routeSummary, shareText, suggestPlaces} from './services';
 import {shopHoursStatus} from './shopHours';
 import {googleDirectionsUrl} from './googleMaps';
 import {districtPresets} from './districtPresets';
@@ -129,7 +129,7 @@ function RouteCard({route, index, active, onSelect, onDetail, onSave, onShare}) 
   return <article className={'route-card' + (active ? ' chosen' : '')}>
     <button className="route-selection" type="button" aria-pressed={active} onClick={onSelect}>
       <span className="route-icon"><Icon size={18}/></span><span><strong>{title}</strong><small>Route {index + 1}{walking && ' · ' + route.classification}</small></span>
-      {walking && <span className="card-score">{scoreLabel(route.observed_score)}<small>{route.observed_score == null ? 'No score' : '/100'}</small></span>}
+      {walking && <span className="card-score">{routePoints(route.observed_score) ?? '—'}<small>{route.observed_score == null ? 'No score' : '/' + ROUTE_SCORE_MAX}</small></span>}
     </button>
     <div className="route-meta"><span><Clock3 size={14}/>{mins(route.duration_s)}</span><span>{km(route.distance_m)}</span><span>{extra}</span></div>
     {walking && <div className="route-evidence"><span>{percent(route.confidence)} confidence</span><span>{percent(route.data_coverage)} coverage</span></div>}

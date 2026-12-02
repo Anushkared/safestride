@@ -3,6 +3,7 @@ import {motion, useReducedMotion} from 'framer-motion';
 import {Activity, ArrowUpRight, CircleHelp, Compass, Footprints, MapPin, MoonStar, Radio, Route, ShieldCheck, ShieldPlus, SlidersHorizontal} from 'lucide-react';
 import {Link} from 'react-router-dom';
 import {Brand, Disclaimer, useApp} from './App';
+import {ROUTE_SCORE_MAX, routePoints} from './services';
 import nightPhoto from './bengaluru-night-street.jpg';
 import metroPhoto from './bengaluru-metro.jpg';
 import ambulancePhoto from './bengaluru-ambulance.jpg';
@@ -91,7 +92,7 @@ function HeroMap() {
     <div className="map-top"><span><Compass size={15}/> Route preview</span><span>ILLUSTRATIVE</span></div>
     <div className="map-marker north"><MapPin size={18} /><span>Cedar Metro</span></div>
     <div className="map-marker south"><MapPin size={18} /><span>Juniper Library</span></div>
-    <div className="map-preview-card"><span className="preview-icon"><ShieldCheck size={23} /></span><div><strong>Safety-prioritised</strong><small>More mapped lighting · Example</small></div><span className="mini-score">86<span>/100</span></span></div>
+    <div className="map-preview-card"><span className="preview-icon"><ShieldCheck size={23} /></span><div><strong>Safety-prioritised</strong><small>More mapped lighting · Example</small></div><span className="mini-score">{routePoints(86)}<span>/{ROUTE_SCORE_MAX}</span></span></div>
     <div className="map-caption"><span><i></i> Selected route</span><span><i></i> Alternative route</span></div>
   </div>;
 }

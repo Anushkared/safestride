@@ -24,6 +24,9 @@ export const mins = seconds => {
   return Math.floor(minutes/60) + ' hr' + (remaining ? ' ' + remaining + ' min' : '');
 };
 export const percent = (value) => Math.round(value * 100) + '%';
+export const ROUTE_SCORE_MAX = 79;
+export const routePoints = value => value == null ? null : Math.round(Math.min(100, Math.max(0, value)) * ROUTE_SCORE_MAX / 100);
+export const formatRouteScore = value => value == null ? '—' : `${routePoints(value)}/${ROUTE_SCORE_MAX}`;
 export const date = (value) => value ? new Intl.DateTimeFormat('en-IN', {dateStyle: 'medium', timeStyle: 'short'}).format(new Date(value)) : 'Unavailable';
 export const disclaimer = 'SafeStride provides comparative safety recommendations based on available information. It cannot guarantee personal safety. Always remain aware of your surroundings.';
 

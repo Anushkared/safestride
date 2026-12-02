@@ -1,27 +1,22 @@
-import {lazy, Suspense, useState} from 'react';
+import {lazy, Suspense, useMemo, useState} from 'react';
 import {Activity, CircleHelp, CloudSun, Footprints, Lightbulb, MapPin, Route, ShieldCheck, ShieldPlus, Store, Users} from 'lucide-react';
 import {Disclaimer} from './App';
-import {date, km, mins, percent} from './services';
+import {date, formatRouteScore, km, mins, percent, ROUTE_SCORE_MAX, routePoints} from './services';
 import {shopStatusLabel} from './shopHours';
+import {sampleIndicatorsForRoute} from './routeSamples';
 
 const Comparison = lazy(() => import('./Comparison'));
 const icons = {lighting:Lightbulb, incidents:Activity, infrastructure:Footprints, facilities:ShieldPlus, activity:Users, weather:CloudSun};
-const sampleIndicators = {
-  lighting: {name:'Street lighting', value:'5 illustrated poles', detail:'Example pole count from a fictional route.'},
-  incidents: {name:'Historical incidents', value:'1 fictional incident', detail:'Example report of a blocked footpath in a fictional district.'},
-  activity: {name:'Crowd activity', value:'72 pedestrians / 15 min', detail:'Simulated count at an example pedestrian checkpoint.'},
-};
 const verdictLabels = {
   'High indicator score': 'Favourable safety indicators',
   'Moderate indicator score': 'Mixed safety indicators',
   'Low indicator score': 'Caution advised',
   'Insufficient data': 'Safety unclear · insufficient evidence',
 };
-export const scoreLabel = value => value == null ? '—' : Math.round(value);
-
 export function ScoreRing({score}) {
-  return <div className="score-ring" role="img" aria-label={score == null ? 'Indicator score unavailable' : 'Observed indicator score ' + Math.round(score) + ' out of 100'}
-    style={{'--ring':(score ?? 0) + '%'}}><div><strong>{scoreLabel(score)}</strong><small>{score == null ? 'No score' : '/ 100'}</small></div></div>;
+  const points = routePoints(score);
+  return <div className="score-ring" role="img" aria-label={score == null ? 'Route score unavailable' : `Observed route score ${points} out of ${ROUTE_SCORE_MAX}`}
+    style={{'--ring':(points ?? 0) / ROUTE_SCORE_MAX * 100 + '%'}}><div><strong>{points ?? '—'}</strong><small>{score == null ? 'No score' : '/ ' + ROUTE_SCORE_MAX}</small></div></div>;
 }
 
 function Factor({item, sample}) {
@@ -170,8 +165,10 @@ export default function Analysis({route, result, compare, setCompare, modeLabel}
     activity: context?.footfall,
   };
   const road = result?.strategy === 'road_routing';
-  const missingSamples = result?.mode === 'real' && route ? Object.keys(sampleIndicators).filter(key =>
-    !hasPublishedEvidence[key] && (road || route.indicators.some(item => item.key === key && item.score == null))) : [];
+  const sampleIndicators = useMemo(() => result?.mode === 'real' && route ? sampleIndicatorsForRoute(route) : {},
+    [result?.mode, route]);
+  const missingSamples = Object.keys(sampleIndicators).filter(key =>
+    !hasPublishedEvidence[key] && (road || route.indicators.some(item => item.key === key && item.score == null)));
   const sampleControls = missingSamples.length > 0 && <SampleControls visible={showSamples} onChange={setShowSamples}/>;
   if (road) return <section className="analysis-panel" aria-labelledby="analysis-heading">
     <div className="panel-title"><div className="panel-icon"><Route size={20}/></div><div><h2 id="analysis-heading">{modeLabel} route</h2>
@@ -191,7 +188,7 @@ export default function Analysis({route, result, compare, setCompare, modeLabel}
     {route ? <>
       <div className="analysis-score"><ScoreRing score={route.observed_score}/><div><span className="caption">{result.mode === 'demo' ? 'SAMPLE ROUTE VERDICT' : 'ROUTE VERDICT'}</span>
         <strong>{verdictLabels[route.classification] || route.classification}</strong>
-        <small>Evidence-adjusted ranking {route.ranking_score == null ? 'unavailable' : scoreLabel(route.ranking_score) + '/100'}</small></div></div>
+        <small>Evidence-adjusted ranking {route.ranking_score == null ? 'unavailable' : formatRouteScore(route.ranking_score)}</small></div></div>
       <div className="evidence-grid"><div><small>Evidence confidence</small><strong>{percent(route.confidence)}</strong><progress value={route.confidence} max={1}/></div>
         <div><small>Data coverage</small><strong>{percent(route.data_coverage)}</strong><progress value={route.data_coverage} max={1}/></div></div>
       <h3 className="analysis-subhead">Indicator breakdown</h3>
