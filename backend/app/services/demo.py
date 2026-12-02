@@ -1,3 +1,5 @@
+from shapely import LineString
+
 from ..models import iso, utc
 from .graph import make_graph, optimise
 from .safety import indicator
@@ -18,12 +20,30 @@ FACILITIES = [
     dict(name="Garden Police Post", kind="police", coordinates=[77.5953,12.9802]),
     dict(name="Cedar Medical Centre", kind="hospital", coordinates=[77.6022,12.9770]),
 ]
-LAMPS = [(77.5934,12.97955), (77.5959,12.9798), (77.5974,12.9798), (77.6001,12.9798), (77.6019,12.97965)]
 SHOPS = [
     dict(type="node", id=1, lon=77.5982, lat=12.9800, tags=dict(name="Aster Corner Market", shop="convenience", opening_hours="24/7")),
     dict(type="node", id=2, lon=77.6015, lat=12.9796, tags=dict(name="Cedar Cycle Shop", shop="bicycle", opening_hours="Mo-Sa 09:00-20:00")),
     dict(type="node", id=3, lon=77.6039, lat=12.9786, tags=dict(name="Juniper Books", shop="books")),
 ]
+
+
+def route_samples(route):
+    """Place fictional observations on the illustrative graph only."""
+    points = route["geometry"]["coordinates"]
+    line = LineString(points if points[0] < points[-1] else points[::-1])
+    lamps = [line.interpolate(fraction, normalized=True).coords[0] for fraction in (.13, .3, .52, .72, .9)]
+    activity = route["evidence"]["activity"]["score"]
+    incident_score = route["evidence"]["incidents"]["score"]
+    count, level = (72, "Busy") if activity >= 75 else (46, "Moderate") if activity >= 60 else (28, "Light")
+    cases = [dict(id="demo-incident-1", category="Blocked footpath", age_days=2,
+                  coordinates=line.interpolate(.36, normalized=True).coords[0])]
+    if incident_score < 75:
+        cases.append(dict(id="demo-incident-2", category="Bicycle near-miss", age_days=5,
+                          coordinates=line.interpolate(.69, normalized=True).coords[0]))
+    return lamps, dict(source="SafeStride synthetic fixture",
+                       crowd=dict(pedestrians=count, minutes=15, level=level,
+                                  coordinates=line.interpolate(.57, normalized=True).coords[0]),
+                       incidents=cases)
 
 
 def sample(key, value, explanation, coverage=1, **details):

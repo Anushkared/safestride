@@ -176,9 +176,11 @@ def analyse(origin, destination, preferences, departure, travel_mode="walk"):
             elements = [dict(type="node", lon=f["coordinates"][0], lat=f["coordinates"][1],
                              tags=dict(name=f["name"], amenity=f["kind"])) for f in demo.FACILITIES]
             route["facilities"] = facilities_near(elements, route["geometry"]["coordinates"])
-            route["lamps"] = demo.LAMPS
+            route["lamps"], demo_samples = demo.route_samples(route)
+            route["evidence"]["lighting"]["lamp_count"] = len(route["lamps"])
             osm = neighbourhood(demo.SHOPS, route["geometry"]["coordinates"], iso(utc()), False, shops_only=True)
-            route["route_context"] = dict(osm=dict(osm,source="Illustrative shop fixtures"), footfall=None, incident_reports=None)
+            route["route_context"] = dict(osm=dict(osm,source="Illustrative shop fixtures"), footfall=None,
+                                          incident_reports=None, demonstration=demo_samples)
         measurements = score(route.pop("evidence"), night, current_app.config)
         warnings = []
         lighting = measurements["indicators"][0]

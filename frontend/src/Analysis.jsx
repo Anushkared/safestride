@@ -6,6 +6,17 @@ import {shopStatusLabel} from './shopHours';
 
 const Comparison = lazy(() => import('./Comparison'));
 const icons = {lighting:Lightbulb, incidents:Activity, infrastructure:Footprints, facilities:ShieldPlus, activity:Users, weather:CloudSun};
+const sampleIndicators = {
+  lighting: {name:'Street lighting', value:'5 illustrated poles', detail:'Example pole count from a fictional route.'},
+  incidents: {name:'Historical incidents', value:'1 fictional incident', detail:'Example report of a blocked footpath in a fictional district.'},
+  activity: {name:'Crowd activity', value:'72 pedestrians / 15 min', detail:'Simulated count at an example pedestrian checkpoint.'},
+};
+const verdictLabels = {
+  'High indicator score': 'Favourable safety indicators',
+  'Moderate indicator score': 'Mixed safety indicators',
+  'Low indicator score': 'Caution advised',
+  'Insufficient data': 'Safety unclear · insufficient evidence',
+};
 export const scoreLabel = value => value == null ? '—' : Math.round(value);
 
 export function ScoreRing({score}) {
@@ -13,13 +24,16 @@ export function ScoreRing({score}) {
     style={{'--ring':(score ?? 0) + '%'}}><div><strong>{scoreLabel(score)}</strong><small>{score == null ? 'No score' : '/ 100'}</small></div></div>;
 }
 
-function Factor({item}) {
+function Factor({item, sample}) {
   const Icon = icons[item.key];
   const weather = item.values;
   return <details className="factor">
-    <summary><span className="factor-icon"><Icon size={16}/></span><span>{item.name}<small>{item.score == null ? 'Data unavailable' : item.status.replace(/^./, char => char.toUpperCase()) + ' · ' + percent(item.coverage) + ' coverage'}</small></span>
-      <strong>{item.score == null ? '—' : Math.round(item.score)}</strong></summary>
+    <summary><span className="factor-icon"><Icon size={16}/></span><span>{item.name}<small>{sample ? <>
+      <span className="sample-indicator-label">Sample</span> {sample.value}
+    </> : item.score == null ? 'Data unavailable' : item.status.replace(/^./, char => char.toUpperCase()) + ' · ' + percent(item.coverage) + ' coverage'}</small></span>
+      <strong aria-label={sample ? 'No verified score' : undefined}>{item.score == null ? '—' : Math.round(item.score)}</strong></summary>
     <div className="factor-body"><p>{item.explanation}</p>
+      {sample && <p><strong>Sample display</strong> · {sample.detail}</p>}
       {item.key === 'lighting' && item.unknown_m !== undefined && <p>{item.lit_m ?? 0} m mapped lit · {item.unlit_m ?? 0} m mapped unlit · {item.unknown_m} m unknown
         {item.lamp_count !== undefined && <><br/>{item.lamp_count} mapped street lamps nearby</>}</p>}
       {item.crossing_count !== undefined && <p>{item.crossing_count} mapped crossings · {item.steps_m} m mapped steps</p>}
@@ -31,6 +45,13 @@ function Factor({item}) {
       {item.retrieved_at && <div><dt>Retrieved</dt><dd>{date(item.retrieved_at)}</dd></div>}</dl>
     </div>
   </details>;
+}
+
+function SampleControls({visible, onChange}) {
+  return <div className="sample-controls">
+    <label className="check-row"><input type="checkbox" checked={visible} onChange={event => onChange(event.target.checked)}/> Show sample data</label>
+    {visible && <p>Sample figures illustrate the display. They have no effect on route scores or coverage.</p>}
+  </div>;
 }
 
 function PublishedData({context}) {
@@ -90,6 +111,7 @@ export function RouteDetails({route, result, shops}) {
   const lighting = route.indicators?.find(item => item.key === 'lighting');
   const context = route.route_context || {};
   const inventory = context.lamp_inventory;
+  const sample = result.mode === 'demo' ? context.demonstration : null;
   return <section className="analysis-panel route-details" aria-labelledby="route-details-heading">
     <div className="panel-title"><div className="panel-icon"><MapPin size={20}/></div><div>
       <h2 id="route-details-heading">Along this route</h2>
@@ -97,17 +119,31 @@ export function RouteDetails({route, result, shops}) {
     </div></div>
     {(walking || inventory) && <div className="lighting-details">
       <h3><Lightbulb size={17}/> Streetlights</h3>
-      <p>{inventory ? <><strong>{inventory.count}</strong> streetlights within {inventory.radius_m} m from the downloaded OpenStreetMap CSV.
+      <p>{sample ? <><strong>{route.lamps.length}</strong> illustrative streetlight pins on this route.</> :
+        inventory ? <><strong>{inventory.count}</strong> streetlights within {inventory.radius_m} m from the downloaded OpenStreetMap CSV.
         {' '}Snapshot {date(inventory.observed_at)}. Operation is unverified.</> :
-        lighting?.lamp_count == null ? 'No streetlight records were available to check along this route.' : lighting.lamp_count === 0 ?
-        'No streetlights are mapped within 20 m. Actual lighting is unknown where street tags are missing.' :
+        !lighting?.lamp_count ? 'The route sources provide no pole locations within 20 m. Lighting coverage depends on the road data below.' :
         <><strong>{lighting.lamp_count}</strong> streetlights mapped within 20 m. Operation is unverified.</>}</p>
       {lighting?.unknown_m != null && <dl>
-        <div><dt>Mapped lit</dt><dd>{lighting.lit_m ?? 0} m</dd></div>
-        <div><dt>Mapped unlit</dt><dd>{lighting.unlit_m ?? 0} m</dd></div>
+        <div><dt>{sample ? 'Simulated lit' : 'Mapped lit'}</dt><dd>{lighting.lit_m ?? 0} m</dd></div>
+        <div><dt>{sample ? 'Simulated unlit' : 'Mapped unlit'}</dt><dd>{lighting.unlit_m ?? 0} m</dd></div>
         <div><dt>Lighting unknown</dt><dd>{lighting.unknown_m} m</dd></div>
       </dl>}
     </div>}
+    {sample && <>
+      <details className="explain" open>
+        <summary><Users size={17}/> Simulated crowd activity</summary>
+        <p><strong>{sample.crowd.pedestrians} pedestrians per {sample.crowd.minutes} minutes</strong> · {sample.crowd.level}</p>
+        <p>Illustrative count at the route’s sample checkpoint.</p>
+      </details>
+      <details className="explain" open>
+        <summary><Activity size={17}/> Fictional incidents ({sample.incidents.length})</summary>
+        <ul>{sample.incidents.map(incident => <li key={incident.id}>
+          {incident.category} · {incident.age_days} days ago in the scenario
+        </li>)}</ul>
+        <p>Source · {sample.source}</p>
+      </details>
+    </>}
     {!walking && !inventory && <p className="planner-help">No downloaded streetlight records were found along this route.</p>}
     <ShopsAlongRoute key={route.id} osm={context.osm} shops={shops}/>
     {context.directory_shops?.length > 0 && <details className="explain" open>
@@ -126,22 +162,42 @@ export function RouteDetails({route, result, shops}) {
 }
 
 export default function Analysis({route, result, compare, setCompare, modeLabel}) {
-  if (result?.strategy === 'road_routing') return <section className="analysis-panel" aria-labelledby="analysis-heading">
+  const [showSamples, setShowSamples] = useState(true);
+  const context = route?.route_context;
+  const hasPublishedEvidence = {
+    lighting: context?.lamp_inventory?.count || route?.lamps?.length,
+    incidents: context?.incident_reports,
+    activity: context?.footfall,
+  };
+  const road = result?.strategy === 'road_routing';
+  const missingSamples = result?.mode === 'real' && route ? Object.keys(sampleIndicators).filter(key =>
+    !hasPublishedEvidence[key] && (road || route.indicators.some(item => item.key === key && item.score == null))) : [];
+  const sampleControls = missingSamples.length > 0 && <SampleControls visible={showSamples} onChange={setShowSamples}/>;
+  if (road) return <section className="analysis-panel" aria-labelledby="analysis-heading">
     <div className="panel-title"><div className="panel-icon"><Route size={20}/></div><div><h2 id="analysis-heading">{modeLabel} route</h2>
       <p>{route ? km(route.distance_m) + ' · ' + mins(route.duration_s) + ' estimated' : 'Select a route'}</p></div></div>
     {modeLabel === 'Cab' && <p className="planner-help">Driving estimate. Pickup time and fares vary.</p>}
+    {route && <p className="planner-help"><strong>Safety assessment unavailable for this travel mode.</strong></p>}
+    {sampleControls}
+    {showSamples && missingSamples.length > 0 && <dl className="sample-summary">
+      {missingSamples.map(key => <div key={key}><dt>{sampleIndicators[key].name}</dt>
+        <dd><span className="sample-indicator-label">Sample</span> {sampleIndicators[key].value}</dd></div>)}
+    </dl>}
     {route && <p className="analysis-time">Updated {date(route.analysis_timestamp)} · {route.routing_source}</p>}
     <Disclaimer/>
   </section>;
   return <section className="analysis-panel" aria-labelledby="analysis-heading">
     <div className="panel-title"><div className="panel-icon"><ShieldCheck size={20}/></div><div><h2 id="analysis-heading">Route analysis</h2><p>Evidence for the selected walk</p></div></div>
     {route ? <>
-      <div className="analysis-score"><ScoreRing score={route.observed_score}/><div><span className="caption">OBSERVED SCORE</span><strong>{route.classification}</strong>
+      <div className="analysis-score"><ScoreRing score={route.observed_score}/><div><span className="caption">{result.mode === 'demo' ? 'SAMPLE ROUTE VERDICT' : 'ROUTE VERDICT'}</span>
+        <strong>{verdictLabels[route.classification] || route.classification}</strong>
         <small>Evidence-adjusted ranking {route.ranking_score == null ? 'unavailable' : scoreLabel(route.ranking_score) + '/100'}</small></div></div>
       <div className="evidence-grid"><div><small>Evidence confidence</small><strong>{percent(route.confidence)}</strong><progress value={route.confidence} max={1}/></div>
         <div><small>Data coverage</small><strong>{percent(route.data_coverage)}</strong><progress value={route.data_coverage} max={1}/></div></div>
       <h3 className="analysis-subhead">Indicator breakdown</h3>
-      <div className="factors">{route.indicators.map(item => <Factor item={item} key={item.key}/>)}</div>
+      {sampleControls}
+      <div className="factors">{route.indicators.map(item => <Factor item={item} key={item.key}
+        sample={showSamples && missingSamples.includes(item.key) ? sampleIndicators[item.key] : null}/>)}</div>
       <details className="explain"><summary><CircleHelp size={17}/> How is this calculated?</summary>
         <p>Multiply each weight by its coverage and reliability. Divide the total weighted score by the sum of those effective weights. Confidence is that sum, and ranking multiplies the score by confidence by default.</p>
         <p>Coverage tracks the weighted share with data. Confidence describes evidence quality and coverage. Both are independent of the chance of personal harm.</p>

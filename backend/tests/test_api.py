@@ -25,6 +25,13 @@ def test_database_and_all_route_endpoints(app, client, mutation):
         assert result["strategy"] == "graph_weighted"
         assert len(result["routes"]) == 3
         assert all(route["geometry"]["type"] == "LineString" and route["analysis_timestamp"] for route in result["routes"])
+        for route in result["routes"]:
+            context = route["route_context"]
+            sample = context["demonstration"]
+            assert len(route["lamps"]) == 5 and sample["source"] == "SafeStride synthetic fixture"
+            assert sample["crowd"]["minutes"] == 15 and sample["crowd"]["pedestrians"] > 0
+            assert sample["incidents"] and all(item["id"].startswith("demo-") for item in sample["incidents"])
+            assert context["footfall"] is None and context["incident_reports"] is None
     with app.app_context():
         assert db.session.query(RouteAnalysis).count() == 3
 
@@ -332,9 +339,11 @@ def test_route_uses_downloaded_csv_when_overpass_is_unavailable(app, client, mut
     route = client.post("/api/routes", json=payload, headers=mutation).json["data"]["routes"][0]
     context = route["route_context"]
     assert context["osm"]["downloaded"] and context["osm"]["shops"] == 1
+    assert "demonstration" not in context
     assert context["osm"]["shop_markers"][0]["name"] == "Test bakery"
     assert context["osm"]["shop_markers"][0]["hours"] == ""
     assert context["lamp_inventory"]["count"] == 1
+    assert context["lamp_inventory"]["markers"] == [[75.92, 14.47]]
     assert route["indicators"] == [] and context["incident_reports"] is None
     for key in ("origin", "destination"):
         payload[key]["coordinates"][1] = 14.48

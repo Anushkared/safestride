@@ -321,6 +321,10 @@ select,input:not([type="checkbox"],[type="range"]),textarea {min-width:0}
   padding:.7rem;border:1px solid var(--line);border-radius:9px;box-shadow:var(--shadow);font-size:.77rem}
 .layer-menu label {display:flex;gap:.35rem;align-items:center}
 .map-legend {bottom:22px;left:10px;display:flex;gap:.35rem .57rem;flex-wrap:wrap;padding:.43rem .5rem;max-width:calc(100% - 63px);font-size:.68rem}
+.map-legend .demo-lamp-dot,.map-legend .demo-crowd-dot,.map-legend .demo-incident-dot {width:8px;height:8px;border:1px solid currentColor;border-radius:50%}
+.map-legend .demo-lamp-dot {background:#ffd262;color:#754400}
+.map-legend .demo-crowd-dot {background:#82adff;color:#17458a}
+.map-legend .demo-incident-dot {background:#ee8dbc;color:#72294e}
 .map-bottom {display:contents}
 .google-basemap .map-bottom {position:absolute;z-index:500;bottom:4px;left:10px;right:54px;display:grid;justify-items:start;gap:5px;pointer-events:none}
 .google-basemap .map-legend {position:static;max-width:100%}
@@ -357,6 +361,12 @@ progress::-webkit-progress-bar {background:var(--line)}
 progress::-webkit-progress-value {background:var(--accent)}
 progress::-moz-progress-bar {background:var(--accent)}
 .analysis-subhead {font-size:.86rem;font-weight:770;margin-bottom:.32rem}
+.sample-controls {padding:.5rem .6rem;margin:.4rem 0;background:var(--soft);border:1px solid var(--line);border-radius:9px}
+.sample-controls p {margin:.3rem 0 0;color:var(--muted);font-size:.7rem;line-height:1.4}
+.sample-indicator-label {display:inline-block;padding:.08rem .3rem;border:1px solid currentColor;border-radius:4px;color:var(--accent);font-weight:750}
+.sample-summary {display:grid;gap:.5rem;margin:.65rem 0;font-size:.78rem}
+.sample-summary dt {font-weight:700}
+.sample-summary dd {margin:0;color:var(--muted)}
 .factor {border-bottom:1px solid var(--line)}
 .factor summary {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:.4rem;cursor:pointer;min-height:44px;font-size:.76rem;font-weight:700}
 .factor summary::-webkit-details-marker {display:none}

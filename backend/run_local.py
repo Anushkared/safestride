@@ -12,7 +12,8 @@ SCREENS = {"routes", "saved", "report", "settings", "emergency", "about", "accou
 
 
 def create_local_app(demo=False):
-    app = create_app({"DEMO_MODE": True} if demo else None)
+    app = create_app(dict(DEMO_MODE=True, SQLALCHEMY_DATABASE_URI="sqlite:///safestride-demo.db",
+                          SESSION_COOKIE_NAME="safestride_demo_session") if demo else None)
 
     @app.get("/")
     @app.get("/<path:page>")

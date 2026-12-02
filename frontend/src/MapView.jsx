@@ -1,7 +1,7 @@
 import {Fragment, useEffect, useRef, useState} from 'react';
 import {CircleMarker, MapContainer, Marker, Polygon, Polyline, Popup, TileLayer, Tooltip, useMapEvents, ZoomControl} from 'react-leaflet';
 import {divIcon} from 'leaflet';
-import {Crosshair, Layers3, Maximize, Minimize, LocateFixed, MapPin, Satellite, Store} from 'lucide-react';
+import {Crosshair, Layers3, Lightbulb, Maximize, Minimize, LocateFixed, MapPin, Satellite, Store} from 'lucide-react';
 import 'leaflet/dist/leaflet.css';
 import {useGoogleBasemap} from './googleMaps';
 import {shopStatusLabel} from './shopHours';
@@ -94,6 +94,9 @@ export default function MapView({demo = false, muted = false, routes = [], selec
   }, [expanded]);
   const sorted = [...routes.filter(r => r.id !== selected?.id), ...routes.filter(r => r.id === selected?.id)];
   const shopCount = selected?.route_context?.osm?.shops;
+  const lampInventory = selected?.route_context?.lamp_inventory;
+  const lamps = lampInventory?.markers || selected?.lamps || [];
+  const sample = demo ? selected?.route_context?.demonstration : null;
   const directoryShops = selected?.route_context?.directory_shops || [];
   const pins = [...shops.filter(shop => !directoryShops.some(listing => listing.osm_marker_id === shop.id)), ...directoryShops];
   return <div className={'map-frame' + (expanded ? ' expanded' : '') + (muted && !google.tiles && !useSatellite ? ' map-muted' : '') +
@@ -136,6 +139,26 @@ export default function MapView({demo = false, muted = false, routes = [], selec
           <a href={shop.location_url}>{shop.location_source}</a>
         </> : <>{shopStatusLabel(shop.status)}{shop.hours && <><br/>Published hours: {shop.hours}</>}</>}</Popup>
       </Marker>)}
+      {!picking && lamps.map(([lon,lat], index) => <CircleMarker key={`${lon}:${lat}:${index}`} center={ll([lon,lat])}
+        radius={4} pathOptions={{color:'#754400',weight:1.5,fillColor:'#ffd262',fillOpacity:1}}>
+        <Tooltip>{demo ? 'Illustrative streetlight' : 'Mapped streetlight'}</Tooltip>
+        <Popup><strong>{demo ? 'Illustrative streetlight' : 'Mapped streetlight'}</strong>
+          {!demo && <><br/>Operating status unverified<br/>
+            <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a></>}
+        </Popup>
+      </CircleMarker>)}
+      {!picking && sample && <>
+        <CircleMarker center={ll(sample.crowd.coordinates)} radius={8} className="demo-crowd-marker"
+          pathOptions={{color:'#17458a',weight:2,fillColor:'#82adff',fillOpacity:1}}>
+          <Tooltip>Simulated crowd checkpoint</Tooltip>
+          <Popup><strong>Simulated crowd activity</strong><br/>{sample.crowd.pedestrians} pedestrians per {sample.crowd.minutes} minutes</Popup>
+        </CircleMarker>
+        {sample.incidents.map(incident => <CircleMarker key={incident.id} center={ll(incident.coordinates)} radius={7} className="demo-incident-marker"
+          pathOptions={{color:'#72294e',weight:2,fillColor:'#ee8dbc',fillOpacity:1}}>
+          <Tooltip>Fictional incident · {incident.category}</Tooltip>
+          <Popup><strong>Fictional incident</strong><br/>{incident.category}<br/>{incident.age_days} days ago in the scenario</Popup>
+        </CircleMarker>)}
+      </>}
       {reportMode && points.map((point,i) => <CircleMarker key={i} center={ll(point)} radius={9} pathOptions={{fillColor:'var(--map-route)',fillOpacity:1,color:'#fff',weight:3}} />)}
       {reportMode && showReports && reports.filter(report => !['expired','rejected'].includes(report.status)).map(report =>
         <CircleMarker key={report.id} center={ll(report.coordinates)} radius={6} pathOptions={{fillColor:'#be741c',fillOpacity:1,color:'#fff',weight:2}}>
@@ -150,6 +173,8 @@ export default function MapView({demo = false, muted = false, routes = [], selec
           {shopCount > shops.length && <small>{shops.length} mapped pins shown</small>}
           {directoryShops.length > 0 && <small>{directoryShops.length} directory {directoryShops.length === 1 ? 'shop' : 'shops'}</small>}</span>
       </div>}
+      {!picking && lamps.length > 0 && <div className="map-label"><Lightbulb size={16}/>
+        {lamps.length} {demo ? 'illustrative' : 'mapped'} streetlight {lamps.length === 1 ? 'pin' : 'pins'}</div>}
       {useSatellite && satelliteError && <div className="map-tile-error" role="status">Satellite imagery is temporarily unavailable.</div>}
       {!demo && !useSatellite && !google.tiles && (tileError || google.failed) && <div className="map-tile-error" role="status"><LocateFixed size={16}/>
         {tileError ? 'Base map tiles are temporarily unavailable.' : 'Google Maps unavailable. Showing OpenStreetMap.'}</div>}
@@ -167,6 +192,11 @@ export default function MapView({demo = false, muted = false, routes = [], selec
     <div className="map-bottom">
     {routes.length > 0 && <div className="map-legend">
       <span><i className="legend-selected"></i>Selected</span><span><i className="legend-alternate"></i>Alternative</span>
+      {sample && <>
+        <span><i className="demo-lamp-dot"/>Streetlight</span>
+        <span><i className="demo-crowd-dot"/>Simulated crowd</span>
+        <span><i className="demo-incident-dot"/>Fictional incident</span>
+      </>}
     </div>}
     {google.tiles && <div className="google-map-credits">
       <img src={googleMapsLogo} alt="Google Maps"/><span>{google.tiles.copyright}</span>

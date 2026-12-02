@@ -66,10 +66,10 @@ def downloaded_places(points, shop_radius):
                       and south-.003 <= place["lat"] <= north+.003]
         stale = utc() - instant(observed) > timedelta(days=2) or utc() - instant(retrieved) > timedelta(days=1)
         shops = neighbourhood(candidates, points, retrieved, stale, observed, radius=shop_radius, shops_only=True)
-        lamps = sum(place["tags"].get("highway") == "street_lamp" and nearby([place["lon"], place["lat"]]) <= 20
-                    for place in candidates)
+        lamps = [[place["lon"], place["lat"]] for place in candidates if place["tags"].get("highway") == "street_lamp"
+                 and nearby([place["lon"], place["lat"]]) <= 20]
         if shops["shops"] or lamps:
-            lighting = dict(count=lamps, radius_m=20, observed_at=observed, retrieved_at=retrieved, stale=stale,
+            lighting = dict(count=len(lamps), markers=lamps[:80], radius_m=20, observed_at=observed, retrieved_at=retrieved, stale=stale,
                             source=SOURCE, source_url=LICENCE) if lamps else None
             return dict(shops, downloaded=True) if shops["shops"] else None, lighting
     return None, None
