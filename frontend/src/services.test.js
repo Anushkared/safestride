@@ -1,8 +1,15 @@
 import {describe, expect, it, vi} from 'vitest';
 import {districtPresets} from './districtPresets';
-import {api, coordinatesFromText, geolocate, kolkataDeparture, resolvePlaceInput, routeSummary} from './services';
+import {api, coordinatesFromText, geolocate, kolkataDeparture, resolvePlaceInput, routeSummary, suggestPlaces} from './services';
 
 describe('SafeStride client', () => {
+  it('suggests cached places by partial name and city while removing duplicate pins', () => {
+    const station = {name:'Railway Station',address:'Davanagere',coordinates:[75.9195,14.4679]};
+    const other = {name:'Railway Station',address:'Bengaluru',coordinates:[77.57,12.98]};
+    expect(suggestPlaces('davan rail', [other, station, station])).toEqual([station]);
+    expect(suggestPlaces('railway', [other, station])).toEqual([other, station]);
+    expect(suggestPlaces('14.46, 75.91', [station])).toEqual([]);
+  });
   it('uses typed coordinates directly and resolves unique submitted place names', async () => {
     const place = {name:'Juniper Library', address:'West Campus', coordinates:[77.5918,12.9773]};
     const search = vi.fn().mockResolvedValue([place]);

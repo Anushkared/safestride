@@ -264,6 +264,36 @@ def read_snapshot(path, modified):
         return json.load(stream)
 
 
+def local_place_catalog():
+    from .mapping import point_of
+
+    directory = Path(current_app.instance_path) / "public-data"
+    places = {}
+    for city in ("Bengaluru", "Davanagere"):
+        path = directory / f"{city.lower()}-osm.json"
+        try:
+            data = read_snapshot(path, path.stat().st_mtime_ns)
+            if utc() - instant(data["data_timestamp"]) > timedelta(days=30):
+                continue
+            elements = data["elements"]
+            if not isinstance(elements, list):
+                continue
+        except (OSError, ValueError, TypeError, KeyError, ApiError):
+            continue
+        for item in elements:
+            tags = item.get("tags", {})
+            name = tags.get("name")
+            shop = tags.get("shop")
+            facility = tags.get("amenity") or tags.get("healthcare")
+            if not name or (shop in (None, "no", "vacant", "closed") and facility not in ("hospital", "clinic", "police")):
+                continue
+            point = point_of(item)
+            if point:
+                key = (name.casefold(), city, tuple(point))
+                places[key] = dict(name=name, address=city, coordinates=point, source="OpenStreetMap")
+    return list(places.values())
+
+
 def local_osm_snapshot(points):
     points = tuple(points)
     if not points:

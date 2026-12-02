@@ -8,9 +8,10 @@ from shapely import LineString, transform
 from ..config import ALGORITHM_VERSION
 from ..models import iso, utc
 from ..validation import ApiError, distance
-from . import demo, providers
+from . import davanagere, demo, providers
 from .local_network import local_candidates
 from .mapping import Corridor, facilities_near, historical, project
+from .place_csv import downloaded_places
 from .route_context import melbourne_context, melbourne_sources, neighbourhood, police_context, police_records
 from .safety import indicator, rank, score
 
@@ -41,6 +42,29 @@ def distinct(candidates):
     return [item for _, item in unique]
 
 
+def route_mapping(shared, points):
+    if shared is not None and not shared[2]:
+        return shared
+    local = providers.local_osm_snapshot(points)
+    if shared is None or providers.prefer_local(local, shared[2], shared[3]):
+        return local
+    return shared
+
+
+def mapped_context(route_map, points, radius, shops_only=False, sampled=False, lamp_count=0):
+    osm = neighbourhood(route_map[0], points, *route_map[1:4], radius=radius,
+                        sampled=sampled, shops_only=shops_only) if route_map is not None else None
+    if lamp_count and osm and osm["shops"]:
+        return osm, None
+    shops, lamps = downloaded_places(points, radius)
+    if shops and (osm is None or not osm["shops"]):
+        if osm is not None and osm["residential_buildings"] is not None:
+            shops["residential_buildings"] = osm["residential_buildings"]
+            shops["residential_snapshot"] = {key: osm[key] for key in ("observed_at", "retrieved_at", "stale")}
+        osm = shops
+    return osm, lamps if not lamp_count else None
+
+
 def live_candidates(start, end, departure, preferences):
     local = local_candidates(current_app.config["LOCAL_NETWORK_GEOJSON"], start, end, preferences)
     candidates = distinct(local or providers.directions(start, end))
@@ -62,15 +86,20 @@ def live_candidates(start, end, departure, preferences):
         weather = forecast.result()
         footfall = counts.result()
         incidents = reports.result()
-    corridor = Corridor(mapped[0], mid, mapped[1], mapped[2], observed_at=mapped[3]) if mapped is not None else None
+    shared_corridor = Corridor(mapped[0], mid, mapped[1], mapped[2], observed_at=mapped[3]) if mapped is not None else None
     for route in candidates:
         points = route["geometry"]["coordinates"]
+        route_map = route_mapping(mapped, points)
+        corridor = shared_corridor if route_map is mapped else Corridor(
+            route_map[0], mid, route_map[1], route_map[2], observed_at=route_map[3])
         evidence, segments, lamps = corridor.analyse(points) if corridor is not None else ({}, [], [])
         evidence["weather"] = weather or indicator("weather", explanation="The weather service is unavailable.")
         sensor_counts = next((context for rows in footfall or [] if (context := melbourne_context(points, rows))), None)
+        osm, lamp_inventory = mapped_context(route_map, points, 60, lamp_count=len(lamps))
         route.update(evidence=evidence, segments=segments, lamps=lamps,
-                     facilities=facilities_near(mapped[0], points) if mapped is not None else [],
-                     route_context=dict(osm=neighbourhood(mapped[0], points, *mapped[1:]) if mapped is not None else None,
+                     facilities=facilities_near(route_map[0], points) if route_map is not None else [],
+                     route_context=dict(osm=osm, lamp_inventory=lamp_inventory,
+                                        directory_shops=davanagere.shops_near(points, 60),
                                         footfall=sensor_counts,
                                         incident_reports=police_context(points, incidents)))
         if corridor is None:
@@ -104,15 +133,17 @@ def road_routes(origin, destination, travel_mode):
     mapped = in_context(current_app._get_current_object(), providers.overpass_route_shops, paths)
     timestamp = iso(utc())
     for index, route in enumerate(candidates):
-        osm = neighbourhood(mapped[0], paths[index], *mapped[1:4], radius=150, sampled=mapped[4][index],
-                            shops_only=True) if mapped else None
+        route_map = route_mapping(mapped, paths[index])
+        osm, lamp_inventory = mapped_context(route_map, paths[index], 150, shops_only=True,
+                                             sampled=route_map is mapped and mapped is not None and mapped[4][index])
         identifier = hashlib.sha256(json.dumps([travel_mode,route["geometry"]],sort_keys=True).encode()).hexdigest()[:24]
         route.update(id=identifier, travel_mode=travel_mode, distance_km=round(route["distance_m"]/1000,2),
                      additional_time_s=round(route["duration_s"]-candidates[0]["duration_s"]),
                      labels=["Quickest of returned routes"] if index == 0 else [], analysis_timestamp=timestamp,
                      observed_score=None, ranking_score=None, confidence=0, data_coverage=0, indicators=[],
                      classification="", favourable=[], warnings=[], segments=[], lamps=[], facilities=[],
-                     route_context=dict(osm=osm, footfall=None, incident_reports=None))
+                     route_context=dict(osm=osm, lamp_inventory=lamp_inventory, footfall=None, incident_reports=None,
+                                        directory_shops=davanagere.shops_near(paths[index], 150)))
     return dict(routes=candidates, origin=origin, destination=destination, mode="real", travel_mode=travel_mode,
                 strategy="road_routing", eligible_count=len(candidates), comparison=None)
 

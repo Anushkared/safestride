@@ -8,7 +8,7 @@ from .accounts import authenticate, create_account, sign_out
 from .config import ALGORITHM_VERSION, DAY, DEFAULT_PREF, NAMES, NIGHT, REPORT_CATEGORIES
 from .models import (CommunityReports, RouteAnalysis, SavedRoutes, SearchHistory,
                      UserPreferences, db, iso, utc)
-from .services import demo, providers, routes
+from .services import davanagere, demo, providers, routes
 from .services.mapping import facilities_near
 from .validation import ApiError, boolean, coordinates, departure, label, number, place
 
@@ -100,6 +100,16 @@ def search():
     if mode() == "demo":
         return ok([p for p in demo.PLACES if query.casefold() in (p["name"] + p["address"]).casefold()])
     return ok(providers.geocode(query=query, india=request.args.get("india", "true") != "false"))
+
+
+@api.get("/locations/catalog")
+def location_catalog():
+    return ok(demo.PLACES if mode() == "demo" else providers.local_place_catalog())
+
+
+@api.get("/datasets/davanagere")
+def davanagere_directory():
+    return ok(davanagere.directory())
 
 
 @api.get("/locations/reverse")

@@ -16,11 +16,25 @@ Sources can be incomplete or erroneous. India requests prefer a [daily Geofabrik
 
 Shop hours are displayed as a count of records with hours tags. Shops and houses contribute no crowd estimate or safety score. Actual Melbourne hourly counts and approximate Police UK report totals appear as context without changing scoring. A lack of published data leaves the factor unknown. No interoperable public real-time crowd and incident feed for Bengaluru was verified. Published Karnataka reports describe aggregate statistics and are unsuitable as street-level measurements. [NCRB methodology](https://www.ncrb.mha.gov.in/uploads/files/CIIMethodology20231.pdf)
 
+## Downloaded shop and streetlight CSVs
+
+Run the exporter from the repository root. It queries OpenStreetMap and writes `bengaluru-places.csv` and `davanagere-places.csv` under `backend/instance/public-data/`. Each row carries its OSM ID, coordinates, source, licence and snapshot dates. Shop rows keep mapped names and published hours where available. The app reads the files automatically and uses matching downloaded shops when corridor data has no shops. Matched lamp locations supplement the route details. CSV counts have no weight in the safety score. Older snapshots are labelled and snapshots over 30 days old are ignored. OpenStreetMap coverage varies across both cities, and a mapped pole has unknown operating status.
+
+```powershell
+.\.venv\Scripts\python.exe backend/download_public_data.py --places-csv
+```
+
+For an offline import, download a dated `.osm.pbf` such as [OpenStreetMap France's Karnataka extract](https://download.openstreetmap.fr/extracts/asia/india/) or [Geofabrik's Southern Zone extract](https://download.geofabrik.de/asia/india/southern-zone/), install `osmium` in the local virtual environment and add `--osm-pbf path/to/extract.osm.pbf` to the export command. This path includes mapped shop nodes and ways and streetlight nodes. To convert an existing dated Overpass or SafeStride OSM JSON snapshot, use `--places-csv --city bengaluru --osm-json path/to/snapshot.json`. Refresh by rerunning the exporter or by replacing the source extract and rerunning the import.
+
 User coordinates go to routing and mapping providers in real mode as required. Search terms, rounded corridor map data and coarse weather use provider-specific caching. Real walking requests use a brief in-memory cache. Reverse lookups and immediate facility lookups bypass persistent caches. Optional regional lookups use coarse areas. Set `MELBOURNE_FOOTFALL=false` or `UK_POLICE_CONTEXT=false` to disable the respective lookup.
 
 ## Local network
 
 Set `LOCAL_NETWORK_GEOJSON` to a curated pedestrian GeoJSON FeatureCollection. Each feature is a LineString with coincident longitude/latitude intersections and OSM-style properties such as `highway:footway`, `lit:yes`, `sidewalk:both`, `surface:paved`, and `oneway:foot:yes`. Features are split along their vertices, so preprocessing should preserve grade separation and authorised public access. Use a licensed extract, keep its coverage and release date separately, and verify topology and pedestrian access for the intended area before using it. The app snaps to a node within 75 m and returns mapped network geometry. Inadequate coverage or a disconnected path uses a configured external pedestrian provider.
+
+## Davanagere directory ZIP
+
+Copy `davangere_separate_csv_tables.zip` to `backend/instance/public-data/`. The real-mode route planner reads the seven original tables from the archive and shows road lengths, named roads, shops, bus entries and colleges in the Davanagere directory. The shop rows retain the CSV hours and carry a separate location source once matched to the same address in the business's public store locator. Confirmed shops can be chosen as route endpoints and appear near the selected route. Directory hours may differ from the store's current published hours. City road lengths and the archive's unknown lighting entries carry no routing or scoring weight.
 
 ## Historical records and moderation
 

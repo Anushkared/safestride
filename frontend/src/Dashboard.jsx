@@ -3,8 +3,9 @@ import {ArrowDownUp, Bike, Bookmark, Car, ChevronDown, CircleDot, Clock3, Footpr
 import {Link, useLocation} from 'react-router-dom';
 import {Disclaimer, useApp} from './App';
 import Analysis, {RouteDetails, scoreLabel} from './Analysis';
+import DavanagereDirectory from './DavanagereDirectory';
 import MapView from './MapView';
-import {api, geolocate, km, kolkataDeparture, mins, percent, pointParams, resolvePlaceInput, routeSummary, shareText} from './services';
+import {api, geolocate, km, kolkataDeparture, mins, percent, pointParams, resolvePlaceInput, routeSummary, shareText, suggestPlaces} from './services';
 import {shopHoursStatus} from './shopHours';
 import {googleDirectionsUrl} from './googleMaps';
 import {districtPresets} from './districtPresets';
@@ -21,31 +22,102 @@ const cityExamples = [
 const examplePlaces = [...cityExamples, ...districtPresets].flatMap(({origin, destination}) => [origin, destination]);
 const normaliseExampleName = name => name.toLowerCase().replace(/[,\s]+/g, ' ').trim();
 
-function LocationField({field, text, chosen, change, choose, pick, picking, lookup = {}, onSearch, onSubmit, disabled}) {
+function LocationField({field, text, chosen, change, choose, pick, picking, lookup = {}, onSearch, onSubmit, disabled, catalog}) {
   const {choices,error,busy} = lookup;
+  const [focused, setFocused] = useState(false);
+  const [active, setActive] = useState(-1);
+  const [dismissed, setDismissed] = useState(false);
+  const input = useRef(null);
+  const suggestions = focused && !choices && !disabled ?
+    (chosen || text.trim().length < 2 ? catalog.slice(0,6) : suggestPlaces(text, catalog)) : [];
+  const options = dismissed ? [] : choices || suggestions;
+  const showSearch = focused && !dismissed && !disabled && !choices && !chosen && text.trim().length >= 2;
+  const listId = field + '-suggestions';
+  const expanded = options.length > 0 || showSearch;
   const Icon = field === 'origin' ? CircleDot : MapPin;
-  return <div className="location-field">
+  useEffect(() => {
+    if (active >= 0) document.getElementById(listId + '-' + active)?.scrollIntoView({block:'nearest'});
+  }, [active, listId]);
+  const select = option => {
+    setActive(-1);
+    setDismissed(true);
+    choose(option);
+  };
+  const toggleDropdown = () => {
+    setActive(-1);
+    if (expanded) setDismissed(true);
+    else {
+      input.current?.focus();
+      setFocused(true);
+      setDismissed(false);
+    }
+  };
+  const search = () => {
+    input.current?.focus();
+    setDismissed(false);
+    setActive(-1);
+    onSearch(field);
+  };
+  const handleKeys = event => {
+    if (event.key === 'Escape' && (options.length || showSearch)) {
+      event.preventDefault();
+      setDismissed(true);
+      setActive(-1);
+    } else if (options.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault();
+      const direction = event.key === 'ArrowDown' ? 1 : -1;
+      setActive(previous => previous < 0 ? (direction > 0 ? 0 : options.length - 1) :
+        (previous + direction + options.length) % options.length);
+    }
+  };
+  return <div className="location-field" onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) {setFocused(false);setActive(-1);}
+  }}>
     <div className="location-label-row">
       <label htmlFor={field}>{names[field]}</label>
       <button type="button" className="text-button field-pick" onClick={() => pick(field)}
         aria-label={(picking === field ? 'Cancel map selection for ' : 'Pick on map for ') + names[field].toLowerCase()} aria-pressed={picking === field}>
         <MapPin size={13}/>{picking === field ? 'Cancel selection' : 'Pick on map'}</button>
     </div>
-    <form onSubmit={event => {event.preventDefault(); if (!disabled) onSubmit(field);}}
+    <form onSubmit={event => {
+      event.preventDefault();
+      if (options[active]) select(options[active]);
+      else if (!disabled) onSubmit(field);
+    }}
       className={'location-input' + (chosen ? ' has-location' : '')}>
       <Icon size={18}/>
-      <input id={field} placeholder={field === 'origin' ? 'Enter a starting point' : 'Where are you walking?'} autoComplete="off"
-        value={text} onChange={event => change(event.target.value)} />
+      <input ref={input} id={field} placeholder={field === 'origin' ? 'Enter a starting point' : 'Where are you walking?'} autoComplete="off"
+        role="combobox" aria-autocomplete="list" aria-expanded={options.length > 0} aria-controls={options.length ? listId : undefined}
+        aria-activedescendant={options[active] ? listId + '-' + active : undefined}
+        onFocus={() => {setFocused(true);setDismissed(false);}}
+        onKeyDown={handleKeys} value={text}
+        onChange={event => {setFocused(true);setActive(-1);setDismissed(false);change(event.target.value);}} />
       {text && <button type="button" className="field-button" onClick={() => change('')}
         aria-label={'Clear ' + names[field].toLowerCase()}><X size={15}/></button>}
-      <button type="button" className="field-button" aria-label={'Search ' + names[field].toLowerCase()} title="Show matching places" onClick={() => onSearch(field)}
+      <button type="button" className="field-button" aria-label={'Search ' + names[field].toLowerCase()} title="Show matching places"
+        onClick={search}
         disabled={disabled || busy || text.trim().length < 2}><Search size={17}/></button>
+      <button type="button" className="field-button field-dropdown" aria-label={names[field] + ' dropdown'}
+        aria-expanded={expanded} aria-controls={expanded && options.length ? listId : undefined}
+        title={'Browse ' + names[field].toLowerCase() + ' suggestions'} onClick={toggleDropdown} disabled={disabled}>
+        <ChevronDown size={17}/>
+      </button>
     </form>
     {busy && <div className="skeleton small" role="status" aria-label="Searching places"/>}
     {error && <p className="field-error" role="alert">{error}</p>}
-    {choices && <div className="places"><p>Choose a match for {names[field].toLowerCase()}.</p>
-      {choices.map((option,i) => <button type="button" key={i} onClick={() => choose(option)}>
-        <strong>{option.name}</strong><small>{option.address}</small></button>)}</div>}
+    {expanded && <div className={'places' + (focused ? ' places-dropdown' : '')}>
+      {options.length > 0 && <div id={listId} role="listbox" aria-label={names[field] + ' suggestions'}>
+        {options.map((option,i) => <button type="button" key={i} id={listId + '-' + i} role="option" aria-selected={active === i}
+          tabIndex={-1} onPointerDown={event => event.preventDefault()} onClick={() => select(option)}>
+          <strong>{option.name}</strong><small>{option.address}</small></button>)}
+      </div>}
+      {!choices && suggestions.some(place => place.source === 'OpenStreetMap') && <p>
+        <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>
+      </p>}
+      {showSearch && <button type="button" className="places-search" onClick={search}>
+        <Search size={15}/> Search for “{text.trim()}”
+      </button>}
+    </div>}
   </div>;
 }
 
@@ -94,6 +166,8 @@ export default function Dashboard() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [history, setHistory] = useState([]);
+  const [mappedPlaces, setMappedPlaces] = useState([]);
+  const [cityDirectory, setCityDirectory] = useState(null);
   const [compare, setCompare] = useState(false);
   const [open, setOpen] = useState(true);
   const [showAnalysis, setShowAnalysis] = useState(false);
@@ -111,6 +185,13 @@ export default function Dashboard() {
   const chosenGeometry = selected?.geometry;
   const points = useMemo(() => chosenGeometry?.coordinates || [fields.origin?.coordinates,fields.destination?.coordinates].filter(Boolean), [chosenGeometry,fields]);
   const mode = health?.mode;
+  const catalog = useMemo(() => {
+    if (mode === 'demo') return health.demo_places;
+    const recent = prefs.history_enabled ? history.flatMap(({origin,destination}) => [origin,destination]) : [];
+    const directoryPlaces = cityDirectory?.Shops.filter(shop => shop.coordinates).map(shop =>
+      ({name:shop.name, address:shop.address_or_area, coordinates:shop.coordinates, source:shop.location_source})) || [];
+    return [...examplePlaces, ...directoryPlaces, ...mappedPlaces, ...recent];
+  }, [mode, health?.demo_places, cityDirectory, mappedPlaces, prefs.history_enabled, history]);
   const walking = travelMode === 'walk';
   const modeLabel = tripModes.find(([key]) => key === travelMode)[1];
   const searching = Object.values(lookups).some(lookup => lookup.busy);
@@ -120,6 +201,13 @@ export default function Dashboard() {
     ({...shop,status:shopHoursStatus(shop,shopTime)})), [selected,shopTime]);
 
   useEffect(() => {setControls(settingsOf(prefs));}, [prefs.night_mode, prefs.safety_preference, prefs.max_detour]);
+  useEffect(() => {
+    if (mode !== 'real') return;
+    const controller = new AbortController();
+    api('/locations/catalog', {signal:controller.signal}).then(setMappedPlaces).catch(() => {});
+    api('/datasets/davanagere', {signal:controller.signal}).then(setCityDirectory).catch(() => {});
+    return () => controller.abort();
+  }, [mode]);
   useEffect(() => () => {pending.current?.abort();locationRevision.current++;}, []);
   useEffect(() => {
     const timer = setInterval(() => setShopTime(new Date()),60000);
@@ -277,7 +365,8 @@ export default function Dashboard() {
       try {
         if (mode === 'real' && selectBest) {
           const name = normaliseExampleName(texts[field]);
-          const example = examplePlaces.find(place => normaliseExampleName(place.name) === name);
+          const example = catalog.find(place => (examplePlaces.includes(place) || place.source === 'Reliance store locator') &&
+            normaliseExampleName(place.name) === name);
           if (example) return [field,{place:example}];
         }
         const search = query => api('/locations/search?' + new URLSearchParams({q:query,india}), {signal:controller.signal});
@@ -339,7 +428,7 @@ export default function Dashboard() {
           <div className="location-group">
             {Object.keys(names).map(field => <LocationField key={field} {...{field,picking}} text={texts[field]} chosen={fields[field]}
               change={value => update(field,value,null)} choose={point => chooseMatch(field,point)} disabled={!mode || busy || searching}
-              lookup={lookups[field]} pick={togglePick} onSearch={key => resolveLocations([key],false,false)}
+              lookup={lookups[field]} pick={togglePick} catalog={catalog} onSearch={key => resolveLocations([key],false,false)}
               onSubmit={key => texts.origin.trim() && texts.destination.trim() ? findRoutes() : resolveLocations([key])}/>)}
           </div>
           <div className="lookup-actions">
@@ -403,11 +492,13 @@ export default function Dashboard() {
       <section className="map-region" aria-label="Interactive route map" ref={mapRegionRef}>
         {mode ? <MapView demo={mode === 'demo'} muted={prefs.map_theme === 'muted'} routes={result?.routes} selected={selected} onSelect={setSelectedId}
           origin={fields.origin} destination={fields.destination} current={mode === 'demo' ? null : current} picking={picking} onPick={pick}
-          points={points}/> : <div className="map-frame skeleton" aria-label="Map unavailable until the backend connects"/>}
+          points={points} shops={shops}/> : <div className="map-frame skeleton" aria-label="Map unavailable until the backend connects"/>}
         <div className="map-below"><span><MapPin size={16}/>{mode === 'demo' ? 'Offline demo map' : 'Route overview'}</span><span>{selected ? km(selected.distance_m) + ' · ' + mins(selected.duration_s) : 'Enter two locations to begin'}</span></div>
         {selected && mode !== 'demo' && fields.origin?.coordinates && fields.destination?.coordinates &&
           <a className="button outline google-directions" href={googleDirectionsUrl(fields.origin.coordinates, fields.destination.coordinates, travelMode)}
             target="_blank" rel="noopener noreferrer"><MapPin size={16}/> Open directions in Google Maps</a>}
+        {mode === 'real' && cityDirectory && <DavanagereDirectory tables={cityDirectory} busy={busy || searching}
+          choose={(field, shop) => update(field, shop.name, {name:shop.name, coordinates:shop.coordinates})}/>}
       </section>
       <div className="analysis-wrap">
         <RouteDetails route={selected} result={result} shops={shops}/>

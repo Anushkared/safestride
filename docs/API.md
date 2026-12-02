@@ -25,5 +25,9 @@ Real routes also return `routing_source` and `route_context`. Its `osm`, `footfa
 
 Pass `travel_mode` as `walk` (default), `bicycle`, `motorbike` or `cab`. Non-walking requests use the corresponding Valhalla profile and return time-ranked alternatives with shop context. In `route_context.osm.shop_markers`, each returned shop has coordinates, straight-line distance from the route and its raw OpenStreetMap opening-hours tag when available. A `sampled` flag identifies bounded coverage on long routes.
 
+When live shop matches are unavailable, `route_context.osm.downloaded` marks matches from a local OpenStreetMap CSV snapshot. `route_context.lamp_inventory` can show positive matches from the same CSV within 20 m, with source and snapshot dates. These equipment records carry no operating status and have no scoring weight.
+
+`GET /api/datasets/davanagere` returns the imported reference tables when available in real mode, or `null`. `route_context.directory_shops` contains address-matched shop listings within the same corridor radius used for OSM shops. Coordinates and directory hours carry independent provenance. These listings have no scoring weight.
+
 Route responses contain ordered `routes`, common evidence `comparison` with shared factor keys and scores, `strategy`, `mode` and `eligible_count`. Each route includes its stable geometry ID, GeoJSON LineString, walking metres/kilometres/seconds, additional distance/time, classification, favourable indicators, warnings, facility proximity, sources, and timestamp. `observed_score` and `ranking_score` are 0–100 or null. `confidence` and `data_coverage` are 0–1. Each factor has separate weight, effective weight, coverage, reliability, timestamps, type, source and explanation.
 

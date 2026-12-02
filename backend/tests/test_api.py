@@ -64,6 +64,29 @@ def test_validation_and_csrf(client, mutation):
     assert client.put("/api/preferences",json={"safety_preference":5},headers=mutation).status_code == 400
 
 
+def test_address_catalog_uses_only_named_public_places(app, tmp_path, monkeypatch):
+    from datetime import datetime
+
+    app.instance_path = str(tmp_path)
+    directory = tmp_path / "public-data"
+    directory.mkdir()
+    (directory / "davanagere-osm.json").write_text(json.dumps({
+        "data_timestamp": "2026-12-01T01:00:00Z",
+        "elements": [
+            {"lon":75.92, "lat":14.46, "tags":{"name":"Central Books", "shop":"books"}},
+            {"lon":75.92, "lat":14.47, "tags":{"name":"Private house", "building":"house"}},
+            {"lon":75.93, "lat":14.46, "tags":{"name":"Former Market", "shop":"closed"}},
+        ],
+    }))
+    monkeypatch.setattr(providers, "utc", lambda: datetime(2026, 12, 2))
+    client = app.test_client()
+    assert client.get("/api/locations/catalog").json["data"] == PLACES
+    app.config["DEMO_MODE"] = False
+    assert client.get("/api/locations/catalog").json["data"] == [
+        {"name":"Central Books", "address":"Davanagere", "coordinates":[75.92,14.46], "source":"OpenStreetMap"}
+    ]
+
+
 def test_community_reporting_and_demo_isolation(app, client, mutation):
     assert client.post("/api/reports",json={"category":"bogus","coordinates":[0,0]},headers=mutation).status_code == 400
     item = client.post("/api/reports",json={"category":"Broken streetlight","coordinates":[77.59,12.97]},headers=mutation)
@@ -194,6 +217,32 @@ def test_live_valhalla_and_osm_context_does_not_add_scoring_weight(app, client, 
     assert route["observed_score"] is None and route["confidence"] == 0
 
 
+def test_covered_alternative_keeps_local_evidence_when_shared_map_lookup_fails(app, client, mutation, monkeypatch):
+    app.config["DEMO_MODE"] = False
+    start, end = [place["coordinates"] for place in PLACES[:2]]
+    covered = [start, end]
+    outside = [start, [77.6, 13.02], end]
+    record = dict(type="node", id=1, lon=start[0], lat=start[1], tags=dict(shop="books"))
+    snapshot = ([record], "2026-12-01T10:00:00Z", True, "2026-12-01T09:00:00Z")
+    monkeypatch.setattr(providers, "directions", lambda *_: [
+        dict(geometry={"type":"LineString", "coordinates":points}, distance_m=metres, duration_s=metres)
+        for points, metres in ((covered, 1400), (outside, 10000))
+    ])
+    monkeypatch.setattr(providers, "local_osm_snapshot", lambda points: snapshot if points == covered else None)
+
+    def offline(*args, **kwargs):
+        raise ApiError("PROVIDER_UNAVAILABLE", "Unavailable", 503)
+
+    monkeypatch.setattr(providers, "osm_snapshot", offline)
+    monkeypatch.setattr(providers, "weather", offline)
+    response = client.post("/api/routes", json=trip(), headers=mutation)
+    assert response.status_code == 200
+    routes = sorted(response.json["data"]["routes"], key=lambda route: route["distance_m"])
+    assert routes[0]["route_context"]["osm"]["shops"] == 1
+    assert routes[0]["route_context"]["osm"]["stale"] is True
+    assert routes[1]["route_context"]["osm"] is None
+
+
 def test_footfall_rejects_old_and_deduplicates_minute_readings(app, monkeypatch):
     from datetime import datetime
     from app.services import route_context
@@ -251,6 +300,48 @@ def test_travel_mode_validation_and_offline_scope(client, mutation):
     assert client.post("/api/routes",json={**trip(),"travel_mode":"cab"},headers=mutation).json["error"]["code"] == "LIVE_MODE_REQUIRED"
 
 
+def test_route_uses_downloaded_csv_when_overpass_is_unavailable(app, client, mutation, monkeypatch, tmp_path):
+    import csv
+
+    from app.models import iso, utc
+    from app.services.place_csv import FIELDS, LICENCE, SOURCE
+
+    app.config.update(DEMO_MODE=False)
+    app.instance_path = str(tmp_path)
+    directory = tmp_path / "public-data"
+    directory.mkdir()
+    stamp = iso(utc())
+    with (directory / "davanagere-places.csv").open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=FIELDS)
+        writer.writeheader()
+        common = dict(osm_type="node", latitude=14.47, observed_at=stamp, retrieved_at=stamp, source=SOURCE, licence=LICENCE)
+        writer.writerow(dict(common, osm_id=1, longitude=75.92, kind="shop", name="Test bakery", category="bakery"))
+        writer.writerow(dict(common, osm_id=2, longitude=75.92, kind="street_lamp"))
+        writer.writerow(dict(common, osm_id=3, longitude=75.93, kind="shop", name="Outside corridor", category="bakery"))
+
+    def unavailable(*args):
+        raise ApiError("PROVIDER_UNAVAILABLE", "Unavailable", 503)
+
+    def directions(start, end, mode):
+        return [dict(geometry=dict(type="LineString", coordinates=[start, end]), distance_m=300, duration_s=60)]
+
+    monkeypatch.setattr(providers, "overpass_route_shops", unavailable)
+    monkeypatch.setattr(providers, "valhalla_directions", directions)
+    payload = dict(origin=dict(name="A", coordinates=[75.919,14.47]),
+                   destination=dict(name="B", coordinates=[75.921,14.47]), travel_mode="cab")
+    route = client.post("/api/routes", json=payload, headers=mutation).json["data"]["routes"][0]
+    context = route["route_context"]
+    assert context["osm"]["downloaded"] and context["osm"]["shops"] == 1
+    assert context["osm"]["shop_markers"][0]["name"] == "Test bakery"
+    assert context["osm"]["shop_markers"][0]["hours"] == ""
+    assert context["lamp_inventory"]["count"] == 1
+    assert route["indicators"] == [] and context["incident_reports"] is None
+    for key in ("origin", "destination"):
+        payload[key]["coordinates"][1] = 14.48
+    context = client.post("/api/routes", json=payload, headers=mutation).json["data"]["routes"][0]["route_context"]
+    assert context["osm"] is None and context["lamp_inventory"] is None
+
+
 def test_shop_sampling_stays_bounded_on_long_routes(app, monkeypatch):
     def snapshot(query, **kwargs):
         assert query.count("around:150") == 8
@@ -259,6 +350,42 @@ def test_shop_sampling_stays_bounded_on_long_routes(app, monkeypatch):
     monkeypatch.setattr(providers,"osm_snapshot",snapshot)
     with app.app_context():
         assert providers.overpass_route_shops([[[77.6,12.97],[76.65,12.31]]])[-1] == [True]
+
+
+def test_davanagere_directory_matches_verified_addresses_without_scoring(app, client, mutation, monkeypatch, tmp_path):
+    import csv
+    from io import StringIO
+    from zipfile import ZipFile
+
+    from app.services import davanagere
+
+    root = tmp_path / "public-data"
+    root.mkdir()
+    name, address = next(iter(davanagere.STORE_LOCATIONS))
+    with ZipFile(root / davanagere.ARCHIVE, "w") as bundle:
+        for table, columns in davanagere.TABLES.items():
+            out = StringIO()
+            writer = csv.DictWriter(out, fieldnames=(*columns, *davanagere.PROVENANCE))
+            writer.writeheader()
+            if table == "Shops":
+                writer.writerow(dict(name=name, address_or_area=address, opening_hours="Directory hours", source="Provided listing"))
+                writer.writerow(dict(name=name, address_or_area="Different address", source="Provided listing"))
+            bundle.writestr(table + ".csv", out.getvalue())
+
+    assert client.get("/api/datasets/davanagere").json["data"] is None
+    app.config.update(DEMO_MODE=False)
+    listing, unmatched = client.get("/api/datasets/davanagere").json["data"]["Shops"]
+    assert listing["source"] == "Provided listing" and listing["location_source"] == "Reliance store locator"
+    assert "coordinates" not in unmatched and unmatched["opening_hours"] is None
+    monkeypatch.setattr(providers, "overpass_route_shops", lambda _: None)
+    monkeypatch.setattr(providers, "valhalla_directions", lambda a,b,_: [
+        dict(geometry=dict(type="LineString", coordinates=[a,b]), distance_m=300, duration_s=60)])
+    lon, lat = listing["coordinates"]
+    payload = dict(origin=dict(name="A", coordinates=[lon-.001,lat]),
+                   destination=dict(name="B", coordinates=[lon+.001,lat]), travel_mode="cab")
+    route = client.post("/api/routes", json=payload, headers=mutation).json["data"]["routes"][0]
+    assert route["route_context"]["directory_shops"] == [dict(listing, distance_m=0)]
+    assert route["indicators"] == []
 
 
 def test_shop_provider_failure_uses_compact_area_lookup(app, monkeypatch):

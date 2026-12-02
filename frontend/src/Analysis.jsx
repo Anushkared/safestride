@@ -40,6 +40,8 @@ function PublishedData({context}) {
     <summary><Activity size={17}/> Published data and sources</summary>
     <p><strong>Residential buildings</strong><br/>{osm?.residential_buildings == null ? 'Data unavailable for this route.' :
       osm.residential_buildings + ' mapped within ' + osm.radius_m + ' m of the route. Occupancy is unverified.'}</p>
+    {osm?.residential_snapshot && <p>Residential records retrieved {date(osm.residential_snapshot.retrieved_at)}
+      {cached(osm.residential_snapshot)}.</p>}
     {osm && <>
       <p><a className="inline-link" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a><br/>
         {osm.observed_at ? 'Map snapshot ' + date(osm.observed_at) + ' · ' : ''}Retrieved {date(osm.retrieved_at)}{cached(osm)}.</p></>}
@@ -65,6 +67,7 @@ function ShopsAlongRoute({osm, shops}) {
     <summary><Store size={17}/> Shops along the route</summary>
     {osm ? <>
       <p><strong>{osm.shops} mapped shops</strong> within {osm.radius_m} m. {osm.shops_with_hours} have published hours.</p>
+      {osm.downloaded && <p>From the downloaded OpenStreetMap CSV. Coverage is limited to the mapped areas in the extract.</p>}
       {osm.sampled && <p>Counts cover selected sections of this long route.</p>}
       {shops.length < osm.shops && <p>Showing {shops.length} shops, prioritising published hours and proximity.</p>}
       {ordered.length > 0 && <label className="check-row shop-filter"><input type="checkbox" checked={openOnly}
@@ -77,7 +80,7 @@ function ShopsAlongRoute({osm, shops}) {
       {openOnly && !visible.length && <p>No listed shops are marked open by published hours.</p>}
       {ordered.length === 0 && <p>No shops were mapped in the checked area.</p>}
       <p>Statuses use the shop’s local time and published hours. Actual opening can change.</p>
-    </> : <p>Mapped shops are unavailable for this search.</p>}
+    </> : <p>No OpenStreetMap shop data was returned for this route. Shop coverage could not be checked.</p>}
   </details>;
 }
 
@@ -86,14 +89,17 @@ export function RouteDetails({route, result, shops}) {
   const walking = result.strategy !== 'road_routing';
   const lighting = route.indicators?.find(item => item.key === 'lighting');
   const context = route.route_context || {};
+  const inventory = context.lamp_inventory;
   return <section className="analysis-panel route-details" aria-labelledby="route-details-heading">
     <div className="panel-title"><div className="panel-icon"><MapPin size={20}/></div><div>
       <h2 id="route-details-heading">Along this route</h2>
       <p>{result.mode === 'demo' ? 'Illustrative route details' : 'What’s mapped near the selected route'}</p>
     </div></div>
-    {walking && <div className="lighting-details">
+    {(walking || inventory) && <div className="lighting-details">
       <h3><Lightbulb size={17}/> Streetlights</h3>
-      <p>{lighting?.lamp_count == null ? 'Streetlight mapping data unavailable.' : lighting.lamp_count === 0 ?
+      <p>{inventory ? <><strong>{inventory.count}</strong> streetlights within {inventory.radius_m} m from the downloaded OpenStreetMap CSV.
+        {' '}Snapshot {date(inventory.observed_at)}. Operation is unverified.</> :
+        lighting?.lamp_count == null ? 'No streetlight records were available to check along this route.' : lighting.lamp_count === 0 ?
         'No streetlights are mapped within 20 m. Actual lighting is unknown where street tags are missing.' :
         <><strong>{lighting.lamp_count}</strong> streetlights mapped within 20 m. Operation is unverified.</>}</p>
       {lighting?.unknown_m != null && <dl>
@@ -102,7 +108,16 @@ export function RouteDetails({route, result, shops}) {
         <div><dt>Lighting unknown</dt><dd>{lighting.unknown_m} m</dd></div>
       </dl>}
     </div>}
+    {!walking && !inventory && <p className="planner-help">No downloaded streetlight records were found along this route.</p>}
     <ShopsAlongRoute key={route.id} osm={context.osm} shops={shops}/>
+    {context.directory_shops?.length > 0 && <details className="explain" open>
+      <summary><Store size={17}/> Davanagere directory shops nearby</summary>
+      <ul>{context.directory_shops.map(shop => <li key={shop.id}>
+        <strong>{shop.name}</strong> · {shop.distance_m} m from route<br/>
+        {shop.opening_hours && <>Directory hours · {shop.opening_hours}<br/></>}
+        <a className="inline-link" href={shop.location_url}>Check the store listing</a>
+      </li>)}</ul>
+    </details>}
     {result.mode === 'real' && <PublishedData context={context}/>}
     {walking && route.facilities?.length > 0 && <details className="explain"><summary><ShieldPlus size={17}/> Nearby facilities</summary>
       <ul>{route.facilities.map((facility,i) => <li key={i}>{facility.name} · {facility.proximity_m} m proximity</li>)}</ul>

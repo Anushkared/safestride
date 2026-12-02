@@ -1,8 +1,10 @@
 import {Fragment, useEffect, useRef, useState} from 'react';
-import {CircleMarker, MapContainer, Polygon, Polyline, Popup, TileLayer, useMapEvents, ZoomControl} from 'react-leaflet';
-import {Crosshair, Layers3, Maximize, Minimize, LocateFixed, MapPin} from 'lucide-react';
+import {CircleMarker, MapContainer, Marker, Polygon, Polyline, Popup, TileLayer, Tooltip, useMapEvents, ZoomControl} from 'react-leaflet';
+import {divIcon} from 'leaflet';
+import {Crosshair, Layers3, Maximize, Minimize, LocateFixed, MapPin, Satellite, Store} from 'lucide-react';
 import 'leaflet/dist/leaflet.css';
 import {useGoogleBasemap} from './googleMaps';
+import {shopStatusLabel} from './shopHours';
 import googleMapsLogo from './google-maps-attribution.png';
 
 const demoCenter = [12.9778, 77.5981];
@@ -10,6 +12,9 @@ const liveCenter = [20.59, 78.96];
 const ll = ([x,y]) => [y,x];
 const tileUrl = import.meta.env.VITE_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const tileAttribution = import.meta.env.VITE_TILE_ATTRIBUTION || '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
+const satelliteTiles = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg';
+const satelliteAttribution = '<a href="https://maps.eox.at/">EOX Maps</a> · <a href="https://cloudless.eox.at/">EOxCloudless</a> by EOX IT Services GmbH (modified Copernicus Sentinel data 2016)';
+const shopIcon = divIcon({className:'route-shop-pin', html:'<span aria-hidden="true"></span>', iconSize:[22,22], iconAnchor:[11,11], popupAnchor:[0,-11]});
 const greens = [
   [[12.9804,77.5933],[12.9816,77.5936],[12.9816,77.5974],[12.9805,77.5978]],
   [[12.9742,77.5969],[12.9743,77.6009],[12.9726,77.6009],[12.9727,77.5971]],
@@ -53,12 +58,15 @@ function MapState({points, picking, onPick, onMap, current, demo, reportMode}) {
 }
 
 export default function MapView({demo = false, muted = false, routes = [], selected, onSelect, origin, destination, current,
-  picking, onPick, reports = [], points = [], reportMode = false}) {
+  picking, onPick, reports = [], points = [], reportMode = false, shops = []}) {
   const [map, setMap] = useState(null);
-  const google = useGoogleBasemap(map, !demo);
+  const [satellite, setSatellite] = useState(false);
+  const useSatellite = satellite && !demo && !reportMode;
+  const google = useGoogleBasemap(map, !demo && !useSatellite);
   const [expanded, setExpanded] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
   const [tileError, setTileError] = useState(false);
+  const [satelliteError, setSatelliteError] = useState(false);
   const [showReports, setShowReports] = useState(true);
   const wrap = useRef(null);
   useEffect(() => {
@@ -85,8 +93,11 @@ export default function MapView({demo = false, muted = false, routes = [], selec
     return () => window.removeEventListener('keydown', escape);
   }, [expanded]);
   const sorted = [...routes.filter(r => r.id !== selected?.id), ...routes.filter(r => r.id === selected?.id)];
-  return <div className={'map-frame' + (expanded ? ' expanded' : '') + (muted && !google.tiles ? ' map-muted' : '') + (picking ? ' picking' : '') +
-    (google.tiles ? ' google-basemap' : '')} ref={wrap}>
+  const shopCount = selected?.route_context?.osm?.shops;
+  const directoryShops = selected?.route_context?.directory_shops || [];
+  const pins = [...shops.filter(shop => !directoryShops.some(listing => listing.osm_marker_id === shop.id)), ...directoryShops];
+  return <div className={'map-frame' + (expanded ? ' expanded' : '') + (muted && !google.tiles && !useSatellite ? ' map-muted' : '') +
+    (picking ? ' picking' : '') + (google.tiles ? ' google-basemap' : '') + (useSatellite ? ' satellite-basemap' : '')} ref={wrap}>
     <MapContainer center={demo ? demoCenter : liveCenter} zoom={demo ? 15 : 5} zoomControl={false} scrollWheelZoom={false}
       preferCanvas={false} className={'leaflet-shell' + (demo ? ' demo-map' : '')}>
       {demo ? <>
@@ -94,7 +105,10 @@ export default function MapView({demo = false, muted = false, routes = [], selec
         <Polyline positions={creek} pathOptions={{color:'var(--map-water)',weight:14,opacity:1,interactive:false}}/>
         {roads.map((positions,i) => <Polyline key={'base' + i} positions={positions} pathOptions={{color:'var(--map-road-edge)',weight:11,opacity:1,interactive:false}}/>)}
         {roads.map((positions,i) => <Polyline key={i} positions={positions} pathOptions={{color:'var(--map-road)',weight:7,opacity:1,interactive:false}}/>)}
-      </> : google.tiles ? <TileLayer key="google" url={google.tiles.url} keepBuffer={0} updateWhenIdle
+      </> : useSatellite ? <TileLayer key="satellite" url={satelliteTiles} maxNativeZoom={14}
+        attribution={satelliteAttribution + ' · ' + tileAttribution}
+        eventHandlers={{tileerror:() => setSatelliteError(true), tileload:() => setSatelliteError(false)}}/> :
+        google.tiles ? <TileLayer key="google" url={google.tiles.url} keepBuffer={0} updateWhenIdle
         eventHandlers={{tileerror:google.fallBack}}/> :
         <TileLayer key="osm" url={tileUrl} attribution={tileAttribution} eventHandlers={{tileerror:() => setTileError(true), tileload:() => setTileError(false)}} />}
       <MapState {...{points, picking, onPick, current, demo, reportMode}} onMap={setMap} />
@@ -115,14 +129,34 @@ export default function MapView({demo = false, muted = false, routes = [], selec
       {[[origin,'Starting point','var(--map-route)'],[destination,'Destination','var(--map-alternate)'],[current,'Current location','#4361d2']].map(([point,label,colour]) => point &&
         <CircleMarker key={label} center={ll(point.coordinates || point)} radius={8} pathOptions={{fillColor:colour,fillOpacity:1,color:'#fff',weight:3}}>
           <Popup><strong>{point.name || label}</strong><br/>{label}</Popup></CircleMarker>)}
+      {!picking && pins.map(shop => <Marker key={selected.id + ':' + shop.id} position={ll(shop.coordinates)} icon={shopIcon} alt={shop.name} title={shop.name} riseOnHover>
+        <Tooltip direction="top" offset={[0,-11]} permanent={pins.length <= 5}>{shop.name}</Tooltip>
+        <Popup><strong>{shop.name}</strong><br/>{shop.distance_m} m from route<br/>{shop.location_url ? <>
+          {shop.opening_hours && <>Directory hours · {shop.opening_hours}<br/></>}
+          <a href={shop.location_url}>{shop.location_source}</a>
+        </> : <>{shopStatusLabel(shop.status)}{shop.hours && <><br/>Published hours: {shop.hours}</>}</>}</Popup>
+      </Marker>)}
       {reportMode && points.map((point,i) => <CircleMarker key={i} center={ll(point)} radius={9} pathOptions={{fillColor:'var(--map-route)',fillOpacity:1,color:'#fff',weight:3}} />)}
       {reportMode && showReports && reports.filter(report => !['expired','rejected'].includes(report.status)).map(report =>
         <CircleMarker key={report.id} center={ll(report.coordinates)} radius={6} pathOptions={{fillColor:'#be741c',fillOpacity:1,color:'#fff',weight:2}}>
           <Popup><strong>{report.category}</strong><br/>{report.status === 'verified' ? 'Verified community report' : 'Unverified community report'}</Popup>
         </CircleMarker>)}
     </MapContainer>
-    <div className="map-label"><MapPin size={16}/>{picking ? 'Click the map to place a point' : demo ? 'Illustrative district' : google.tiles ? 'Google Maps' : 'Route map'}</div>
+    <div className="map-info">
+      <div className="map-label"><MapPin size={16}/>{picking ? 'Click the map to place a point' : demo ? 'Illustrative district' :
+        useSatellite ? 'Satellite · 2016 imagery' : google.tiles ? 'Google Maps' : 'Route map'}</div>
+      {selected && !picking && <div className="map-label map-shop-count" aria-live="polite"><Store size={16}/>
+        <span>{shopCount == null ? 'Mapped shop count unavailable' : shopCount + (shopCount === 1 ? ' mapped shop' : ' mapped shops')}
+          {shopCount > shops.length && <small>{shops.length} mapped pins shown</small>}
+          {directoryShops.length > 0 && <small>{directoryShops.length} directory {directoryShops.length === 1 ? 'shop' : 'shops'}</small>}</span>
+      </div>}
+      {useSatellite && satelliteError && <div className="map-tile-error" role="status">Satellite imagery is temporarily unavailable.</div>}
+      {!demo && !useSatellite && !google.tiles && (tileError || google.failed) && <div className="map-tile-error" role="status"><LocateFixed size={16}/>
+        {tileError ? 'Base map tiles are temporarily unavailable.' : 'Google Maps unavailable. Showing OpenStreetMap.'}</div>}
+    </div>
     <div className="map-tools">
+      {!demo && !reportMode && <button type="button" className="map-button map-view-button" aria-pressed={useSatellite}
+        onClick={() => {setSatellite(!satellite); setSatelliteError(false);}}><Satellite size={16}/> Satellite</button>}
       {reportMode && <button type="button" className="map-button" onClick={() => setLayersOpen(!layersOpen)} aria-label="Map layers" aria-expanded={layersOpen}><Layers3 size={19}/></button>}
       <button type="button" className="map-button" onClick={recenter} aria-label="Fit route bounds"><Crosshair size={19}/></button>
       <button type="button" className="map-button" onClick={fullscreen} aria-label={expanded ? 'Exit fullscreen' : 'Fullscreen map'}>{expanded ? <Minimize size={19}/> : <Maximize size={19}/>}</button>
@@ -138,7 +172,5 @@ export default function MapView({demo = false, muted = false, routes = [], selec
       <img src={googleMapsLogo} alt="Google Maps"/><span>{google.tiles.copyright}</span>
     </div>}
     </div>
-    {!demo && !google.tiles && (tileError || google.failed) && <div className="map-tile-error" role="status"><LocateFixed size={16}/>
-      {tileError ? 'Base map tiles are temporarily unavailable.' : 'Google Maps unavailable. Showing OpenStreetMap.'}</div>}
   </div>;
 }

@@ -35,6 +35,25 @@ export function coordinatesFromText(value) {
   return [lon, lat];
 }
 
+export function suggestPlaces(text, places) {
+  const normalise = value => value.toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();
+  const query = normalise(text);
+  if (query.length < 2 || !/\p{L}/u.test(query)) return [];
+  const words = query.split(' ');
+  const matches = [];
+  const seen = new Set();
+  for (const place of places) {
+    const name = normalise(place.name);
+    const address = normalise(place.address || '');
+    const key = name + '|' + place.coordinates.join(',');
+    if (!seen.has(key) && words.every(word => (name + ' ' + address).includes(word))) {
+      seen.add(key);
+      matches.push({place, rank:name === query ? 0 : name.startsWith(query) ? 1 : 2});
+    }
+  }
+  return matches.sort((a,b) => a.rank - b.rank).slice(0,6).map(({place}) => place);
+}
+
 export async function resolvePlaceInput(text, search, selectBest = true) {
   const query = text.trim();
   if (query.length < 2) return {error:'Enter a place name or latitude, longitude.'};
