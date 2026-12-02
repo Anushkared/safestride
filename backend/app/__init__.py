@@ -11,6 +11,7 @@ from flask_cors import CORS
 from sqlalchemy import event
 from werkzeug.exceptions import HTTPException
 
+from .accounts import load_account
 from .config import settings
 from .models import db, iso, utc
 from .validation import ApiError
@@ -64,9 +65,10 @@ def create_app(overrides=None):
         if not app.config.get("TESTING"):
             heavy = request.path.startswith(("/api/locations", "/api/routes", "/api/facilities", "/api/weather"))
             report = request.path == "/api/reports" and request.method == "POST"
-            key = (request.remote_addr, "report" if report else "provider" if heavy else "general")
+            auth = request.method == "POST" and request.path in ("/api/account/login", "/api/account/register")
+            key = (request.remote_addr, "auth" if auth else "report" if report else "provider" if heavy else "general")
             now = time.monotonic()
-            limit, window = (5, 600) if report else (35, 60) if heavy else (120, 60)
+            limit, window = (10, 300) if auth else (5, 600) if report else (35, 60) if heavy else (120, 60)
             with lock:
                 queue = attempts.setdefault(key, deque())
                 attempts.move_to_end(key)
@@ -79,6 +81,7 @@ def create_app(overrides=None):
                     attempts.popitem(last=False)
         if "sid" not in session:
             session["sid"] = secrets.token_urlsafe(32)
+        load_account()
 
     @app.after_request
     def headers(response):

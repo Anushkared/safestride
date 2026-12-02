@@ -3,7 +3,9 @@ import json
 import threading
 import time
 from datetime import timedelta
+from functools import lru_cache
 from math import isfinite
+from pathlib import Path
 from urllib.parse import urlencode
 
 import requests
@@ -217,20 +219,89 @@ def overpass(points, radius=250, ways=True):
 
 
 def overpass_corridor(points):
-    data, stamp, stale = osm_snapshot(overpass_query(points), point=points[0])
+    local = local_osm_snapshot(points)
+    if snapshot_recent(local):
+        return local
+    try:
+        data, stamp, stale = osm_snapshot(overpass_query(points), point=points[0])
+    except ApiError:
+        if local is not None:
+            return local
+        raise
+    stale, observed = osm_observation(data, stale)
+    if prefer_local(local, stale, observed):
+        return local
+    return data.get("elements", []), stamp, stale, observed
+
+
+def osm_observation(data, stale):
     observed = data.get("osm3s", {}).get("timestamp_osm_base")
     if observed:
         try:
             stale = stale or utc() - instant(observed) > timedelta(days=2)
         except ApiError:
             observed = None
-    return data.get("elements", []), stamp, stale, observed
+    return stale, observed
+
+
+def snapshot_recent(snapshot):
+    return (snapshot is not None and utc() - instant(snapshot[1]) <= timedelta(days=1)
+            and utc() - instant(snapshot[3]) <= timedelta(days=2))
+
+
+def prefer_local(local, stale, observed):
+    if local is None or not stale:
+        return False
+    try:
+        return not observed or instant(local[3]) >= instant(observed)
+    except ApiError:
+        return True
+
+
+@lru_cache(maxsize=2)
+def read_snapshot(path, modified):
+    with path.open(encoding="utf-8") as stream:
+        return json.load(stream)
+
+
+def local_osm_snapshot(points):
+    points = tuple(points)
+    if not points:
+        return None
+    directory = Path(current_app.instance_path) / "public-data"
+    for city in ("bengaluru", "davanagere"):
+        snapshot = covered_snapshot(directory / f"{city}-osm.json", points)
+        if snapshot is not None:
+            return snapshot
+    return None
+
+
+def covered_snapshot(path, points):
+    try:
+        data = read_snapshot(path, path.stat().st_mtime_ns)
+        south, west, north, east = data["bounds"]
+        # Keep the full requested corridor inside the saved coverage area.
+        if not all(west+.003 <= lon <= east-.003 and south+.003 <= lat <= north-.003 for lon,lat in points):
+            return None
+        observed = data["data_timestamp"]
+        now = utc()
+        source_age = now - instant(observed)
+        if source_age > timedelta(days=30) or not isinstance(data["elements"], list):
+            return None
+        stale = (data.get("stale", False) or source_age > timedelta(days=2)
+                 or now - instant(data["retrieved_at"]) > timedelta(days=1))
+        return data["elements"], data["retrieved_at"], stale, observed
+    except (OSError, ValueError, TypeError, KeyError, ApiError):
+        return None
 
 
 def overpass_route_shops(paths):
     from shapely import LineString
     from shapely.ops import substring
 
+    local = local_osm_snapshot(point for path in paths for point in path)
+    if snapshot_recent(local):
+        return (*local,[False]*len(paths))
     clauses = []
     fallback = []
     sampled = []
@@ -259,12 +330,22 @@ def overpass_route_shops(paths):
     if len(urlencode({"data": detailed})) < 6200:
         try:
             data, stamp, stale = osm_snapshot(detailed, point=paths[0][0])
-            return data["elements"], stamp, stale, data.get("osm3s", {}).get("timestamp_osm_base"), sampled
+            stale, observed = osm_observation(data, stale)
+            if prefer_local(local, stale, observed):
+                return (*local,[False]*len(paths))
+            return data["elements"], stamp, stale, observed, sampled
         except ApiError:
             pass
-    data, stamp, stale = osm_snapshot(query(fallback), point=paths[0][0])
-    sampled = [True] * len(paths)
-    return data["elements"], stamp, stale, data.get("osm3s", {}).get("timestamp_osm_base"), sampled
+    try:
+        data, stamp, stale = osm_snapshot(query(fallback), point=paths[0][0])
+    except ApiError:
+        if local is not None:
+            return (*local,[False]*len(paths))
+        raise
+    stale, observed = osm_observation(data, stale)
+    if prefer_local(local, stale, observed):
+        return (*local,[False]*len(paths))
+    return data["elements"], stamp, stale, observed, [True] * len(paths)
 
 
 def weather(point, departure):

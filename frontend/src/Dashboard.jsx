@@ -2,18 +2,23 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import {ArrowDownUp, Bike, Bookmark, Car, ChevronDown, CircleDot, Clock3, Footprints, LocateFixed, MapPin, MoonStar, Radio, Route, Search, Share2, SlidersHorizontal, X} from 'lucide-react';
 import {Link, useLocation} from 'react-router-dom';
 import {Disclaimer, useApp} from './App';
-import Analysis, {scoreLabel} from './Analysis';
+import Analysis, {RouteDetails, scoreLabel} from './Analysis';
 import MapView from './MapView';
 import {api, geolocate, km, kolkataDeparture, mins, percent, pointParams, resolvePlaceInput, routeSummary, shareText} from './services';
 import {shopHoursStatus} from './shopHours';
+import {googleDirectionsUrl} from './googleMaps';
 
 const names = {origin:'Starting point', destination:'Destination'};
 const tripModes = [['walk','Walk',Footprints],['bicycle','Bicycle',Bike],['motorbike','Motorbike',Route],['cab','Cab',Car]];
 const settingsOf = ({night_mode, safety_preference, max_detour}) => ({night_mode, safety_preference, max_detour});
-const bengaluru = {
-  origin:{name:'Kasturba Road, Bengaluru', coordinates:[77.5981, 12.9758]},
-  destination:{name:'Mahatma Gandhi Road, Bengaluru', coordinates:[77.602, 12.9766]},
-};
+const cityExamples = [
+  {city:'Bengaluru', origin:{name:'Kasturba Road, Bengaluru', coordinates:[77.5981,12.9758]},
+    destination:{name:'Mahatma Gandhi Road, Bengaluru', coordinates:[77.602,12.9766]}},
+  {city:'Davanagere', origin:{name:'Davanagere Railway Station', coordinates:[75.9195682,14.4679807]},
+    destination:{name:'Old Bus Stand, Davanagere', coordinates:[75.9226834,14.4671079]}},
+];
+const examplePlaces = cityExamples.flatMap(({origin, destination}) => [origin, destination]);
+const normaliseExampleName = name => name.toLowerCase().replace(/[,\s]+/g, ' ').trim();
 
 function LocationField({field, text, chosen, change, choose, pick, picking, lookup = {}, onSearch, onSubmit, disabled}) {
   const {choices,error,busy} = lookup;
@@ -67,13 +72,12 @@ function RouteCard({route, index, active, onSelect, onDetail, onSave, onShare}) 
 }
 
 export default function Dashboard() {
-  const {health, prefs, notify, connect} = useApp();
+  const {account, health, prefs, notify, connect} = useApp();
   const location = useLocation();
   const [fields, setFields] = useState({origin:null,destination:null});
   const [texts, setTexts] = useState({origin:'',destination:''});
   const [lookups, setLookups] = useState({});
   const [travelMode,setTravelMode] = useState('walk');
-  const [focusedShop,setFocusedShop] = useState(null);
   const [shopTime,setShopTime] = useState(() => new Date());
   const [result, setResult] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
@@ -87,7 +91,6 @@ export default function Dashboard() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [history, setHistory] = useState([]);
-  const [reports, setReports] = useState([]);
   const [compare, setCompare] = useState(false);
   const [open, setOpen] = useState(true);
   const [showAnalysis, setShowAnalysis] = useState(false);
@@ -122,7 +125,6 @@ export default function Dashboard() {
   useEffect(() => {
     if (prefs.history_enabled || result) api('/history').then(setHistory).catch(() => {});
   }, [prefs.history_enabled, result]);
-  useEffect(() => { if (mode) api('/reports').then(setReports).catch(() => {}); }, [mode]);
   useEffect(() => {
     const dialog = shareDialog.current;
     if (share && dialog && !dialog.open) dialog.showModal();
@@ -142,7 +144,6 @@ export default function Dashboard() {
     pending.current = controller;
     lastOptions.current = JSON.stringify([options,timing,transport]);
     setBusy(true); setError('');
-    setFocusedShop(null);
     try {
       const next = await api(variant, {method:'POST', signal:controller.signal,
         data:{...places, preferences:options, travel_mode:transport, departure:kolkataDeparture(timing)}});
@@ -178,7 +179,7 @@ export default function Dashboard() {
     return () => clearTimeout(id);
   }, [optionsId, result, fields, showDeparture, depart]);
 
-  const invalidate = () => {pending.current?.abort();setResult(null);setBusy(false);setError('');setFocusedShop(null);};
+  const invalidate = () => {pending.current?.abort();setResult(null);setBusy(false);setError('');};
   const changeTravelMode = transport => {
     if (transport === travelMode) return;
     invalidate();
@@ -199,7 +200,9 @@ export default function Dashboard() {
     update(field, label, {name:label,coordinates:point});
     const revision = locationRevision.current;
     if (mode === 'real') api('/locations/reverse?' + pointParams(point)).then(place => {
-      if (place && revision === locationRevision.current) update(field, place.name, place);
+      if (!place || revision !== locationRevision.current) return;
+      setFields(previous => ({...previous,[field]:{...place,coordinates:point}}));
+      setTexts(previous => ({...previous,[field]:place.name}));
     }).catch(() => {});
   };
   const useCurrent = async () => {
@@ -233,11 +236,11 @@ export default function Dashboard() {
     } else selectPoint(picking, point, point[1].toFixed(5) + ', ' + point[0].toFixed(5));
   };
   const saveRoute = async route => {
-    try {await api('/saved-routes', {method:'POST', data:{route_id:route.id}});notify('Route saved to this browser session.');}
+    try {await api('/saved-routes', {method:'POST', data:{route_id:route.id}});notify(account ? 'Route saved to your account.' : 'Route saved to this browser session.');}
     catch (err) {notify(err.message,true);}
   };
   const showDetails = id => {
-    setSelectedId(id);setFocusedShop(null);setShowAnalysis(true);
+    setSelectedId(id);setShowAnalysis(true);
     if (window.matchMedia('(max-width: 900px)').matches) setTimeout(() => analysisRef.current?.scrollIntoView({behavior:'smooth',block:'start'}), 50);
   };
   const applyHistory = trip => {
@@ -269,6 +272,11 @@ export default function Dashboard() {
     setLookups(Object.fromEntries(unresolved.map(field => [field,{busy:true}])));
     const responses = await Promise.all(unresolved.map(async field => {
       try {
+        if (mode === 'real' && selectBest) {
+          const name = normaliseExampleName(texts[field]);
+          const example = examplePlaces.find(place => normaliseExampleName(place.name) === name);
+          if (example) return [field,{place:example}];
+        }
         const search = query => api('/locations/search?' + new URLSearchParams({q:query,india}), {signal:controller.signal});
         return [field,await resolvePlaceInput(texts[field],search,selectBest)];
       } catch (err) {
@@ -311,11 +319,6 @@ export default function Dashboard() {
     }
   };
   const summary = share && result ? routeSummary(result.origin,result.destination,share,result.mode,includeLocation ? current : null) : '';
-  const locateShop = shop => {
-    setFocusedShop({...shop});
-    if (window.matchMedia('(max-width: 900px)').matches) mapRegionRef.current?.scrollIntoView({block:'center'});
-  };
-  const selectRoute = id => {setSelectedId(id);setFocusedShop(null);};
 
   return <main id="main" className="dashboard">
     <div className="dashboard-head"><h1>Explore routes</h1>
@@ -340,8 +343,10 @@ export default function Dashboard() {
             <button type="button" className="text-button location-use" onClick={useCurrent} disabled={locating}><LocateFixed size={16}/>{locating ? 'Getting location…' : 'Use my current location'}</button>
             <button type="button" className="swap-button" aria-label="Swap starting point and destination" onClick={swap}><ArrowDownUp size={17}/></button>
           </div>
-          <div className="planner-help">{mode === 'demo' ? 'Offline demo supports walking. Try Juniper Library, Cedar Metro or Aster Commons.' : 'Enter two place names or coordinates, then find routes.'}
-            {mode === 'real' && <button type="button" className="text-button" disabled={busy || searching} onClick={() => applyHistory(bengaluru)}>Try a Bengaluru {walking ? 'walk' : 'trip'}</button>}
+          <div className="planner-help">{mode === 'demo' ? 'Offline demo supports walking. Try Juniper Library, Cedar Metro or Aster Commons.' : 'Enter two place names or coordinates, then find routes. If several places match, choose from the results below that field.'}
+            {mode === 'real' && <div className="city-examples">{cityExamples.map(example =>
+              <button type="button" key={example.city} className="text-button" disabled={busy || searching}
+                onClick={() => applyHistory(example)}>Try {example.city}</button>)}</div>}
           </div>
           {history.length > 0 && <details className="simple-details"><summary>Recent journeys</summary>{history.slice(0,5).map(trip =>
             <button className="text-button history-link" type="button" key={trip.id} onClick={() => applyHistory(trip)}>{trip.origin.name} → {trip.destination.name}</button>)}</details>}
@@ -371,21 +376,27 @@ export default function Dashboard() {
             <div className="results-title"><h3>{walking ? 'Walking alternatives' : modeLabel + ' routes'}</h3><span>{result.routes.length} found</span></div>
             {result.eligible_count < result.routes.length && <p className="route-warning">Some routes exceed your detour limit.</p>}
             {result.routes.map((route,index) => <RouteCard key={route.id} {...{route,index}} active={route.id === selected?.id}
-              onSelect={() => selectRoute(route.id)} onDetail={() => showDetails(route.id)} onSave={() => saveRoute(route)}
+              onSelect={() => setSelectedId(route.id)} onDetail={() => showDetails(route.id)} onSave={() => saveRoute(route)}
               onShare={() => {setIncludeLocation(false);setShare(route);}} />)}
           </div>}
         </div>
       </aside>
       <section className="map-region" aria-label="Interactive route map" ref={mapRegionRef}>
-        {mode ? <MapView demo={mode === 'demo'} muted={prefs.map_theme === 'muted'} routes={result?.routes} selected={selected} onSelect={selectRoute}
+        {mode ? <MapView demo={mode === 'demo'} muted={prefs.map_theme === 'muted'} routes={result?.routes} selected={selected} onSelect={setSelectedId}
           origin={fields.origin} destination={fields.destination} current={mode === 'demo' ? null : current} picking={picking} onPick={pick}
-          reports={reports} points={points} night={walking && controls.night_mode} shops={shops} focusedShop={focusedShop}/> : <div className="map-frame skeleton" aria-label="Map unavailable until the backend connects"/>}
-        <div className="map-below"><span><MapPin size={16}/>{mode === 'demo' ? 'Offline demo map' : 'OpenStreetMap route view'}</span><span>{selected ? km(selected.distance_m) + ' · ' + mins(selected.duration_s) : 'Enter two locations to begin'}</span></div>
+          points={points}/> : <div className="map-frame skeleton" aria-label="Map unavailable until the backend connects"/>}
+        <div className="map-below"><span><MapPin size={16}/>{mode === 'demo' ? 'Offline demo map' : 'Route overview'}</span><span>{selected ? km(selected.distance_m) + ' · ' + mins(selected.duration_s) : 'Enter two locations to begin'}</span></div>
+        {selected && mode !== 'demo' && fields.origin?.coordinates && fields.destination?.coordinates &&
+          <a className="button outline google-directions" href={googleDirectionsUrl(fields.origin.coordinates, fields.destination.coordinates, travelMode)}
+            target="_blank" rel="noopener noreferrer"><MapPin size={16}/> Open directions in Google Maps</a>}
       </section>
-      <div className="analysis-wrap" ref={analysisRef}>
-        <button type="button" className="button outline full analysis-mobile-toggle" onClick={() => setShowAnalysis(!showAnalysis)} aria-expanded={showAnalysis}>
-          {showAnalysis ? 'Hide route analysis' : 'Show route analysis'}<ChevronDown size={17}/></button>
-        <div className={showAnalysis ? 'analysis-content visible' : 'analysis-content'}><Analysis route={selected} {...{result,compare,setCompare,shops,locateShop,modeLabel}}/></div>
+      <div className="analysis-wrap">
+        <RouteDetails route={selected} result={result} shops={shops}/>
+        <div ref={analysisRef}>
+          <button type="button" className="button outline full analysis-mobile-toggle" onClick={() => setShowAnalysis(!showAnalysis)} aria-expanded={showAnalysis}>
+            {showAnalysis ? 'Hide route analysis' : 'Show route analysis'}<ChevronDown size={17}/></button>
+          <div className={showAnalysis ? 'analysis-content visible' : 'analysis-content'}><Analysis route={selected} {...{result,compare,setCompare,modeLabel}}/></div>
+        </div>
       </div>
     </div>
     <div className="dashboard-footer"><Disclaimer/><Link to="/about">Data and privacy</Link></div>

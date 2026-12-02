@@ -17,7 +17,7 @@ def trip():
 def test_database_and_all_route_endpoints(app, client, mutation):
     assert client.get("/api/health").json["data"]["mode"] == "demo"
     with app.app_context():
-        assert len(inspect(db.engine).get_table_names()) == 7
+        assert len(inspect(db.engine).get_table_names()) == 9
     for endpoint in ("/api/routes", "/api/routes/analyze", "/api/routes/compare", "/api/routes/optimize"):
         response = client.post(endpoint, json=trip(), headers=mutation)
         assert response.status_code == 200
@@ -270,4 +270,38 @@ def test_shop_provider_failure_uses_compact_area_lookup(app, monkeypatch):
     monkeypatch.setattr(providers,"osm_snapshot",snapshot)
     with app.app_context():
         assert providers.overpass_route_shops([[[77.6,12.97],[77.61,12.98]]])[-1] == [True]
+
+
+@pytest.mark.parametrize("city,bounds,points", [
+    ("davanagere", [14.448,75.902,14.482,75.939], [[75.9195682,14.4679807],[75.9226834,14.4671079]]),
+    ("bengaluru", [12.965,77.585,12.988,77.615], [[77.5981,12.9758],[77.602,12.9766]]),
+])
+def test_city_snapshot_respects_age_and_coverage(app, tmp_path, monkeypatch, city, bounds, points):
+    from datetime import datetime
+    app.instance_path = str(tmp_path)
+    directory = tmp_path / "public-data"
+    directory.mkdir()
+    path = directory / f"{city}-osm.json"
+    elements = [{"type":"node","id":10,"tags":{"shop":"bakery"}}]
+    path.write_text(json.dumps({"bounds":bounds, "elements":elements,
+                                "data_timestamp":"2026-12-01T01:00:00Z", "retrieved_at":"2026-12-01T10:00:00Z"}))
+    def offline(*args, **kwargs):
+        raise ApiError("PROVIDER_UNAVAILABLE","Offline",503)
+    monkeypatch.setattr(providers,"osm_snapshot",offline)
+    with app.app_context():
+        monkeypatch.setattr(providers,"utc",lambda: datetime(2026,12,1,23))
+        assert providers.overpass_corridor(points)[:3] == (elements,"2026-12-01T10:00:00Z",False)
+        monkeypatch.setattr(providers,"utc",lambda: datetime(2026,12,2,11))
+        assert providers.overpass_corridor(points)[2] is True
+        assert providers.overpass_route_shops([points])[4] == [False]
+        assert providers.local_osm_snapshot([*points, [76.5,15]]) is None
+        monkeypatch.setattr(providers, "osm_snapshot", lambda *args, **kwargs: (
+            {"elements": [], "osm3s": {"timestamp_osm_base": "2026-05-31T22:37:44Z"}},
+            "2026-12-02T10:59:00Z", False,
+        ))
+        assert providers.overpass_corridor(points)[0] == elements
+        monkeypatch.setattr(providers, "osm_snapshot", offline)
+        monkeypatch.setattr(providers,"utc",lambda: datetime(2027,1,2))
+        with pytest.raises(ApiError,match="Offline"):
+            providers.overpass_corridor(points)
 

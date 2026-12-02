@@ -8,7 +8,7 @@ from waitress import serve
 from app import create_app
 
 DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
-SCREENS = {"routes", "saved", "report", "settings", "emergency", "about"}
+SCREENS = {"routes", "saved", "report", "settings", "emergency", "about", "account"}
 
 
 def create_local_app(demo=False):

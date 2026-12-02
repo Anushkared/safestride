@@ -13,6 +13,20 @@ def iso(value):
     return value.isoformat(timespec="seconds") + "Z" if value else None
 
 
+class Account(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(254), nullable=False, unique=True)
+    password_hash = db.Column(db.String(256), nullable=False)
+    data_scope = db.Column(db.String(64), nullable=False, unique=True)
+
+
+class AccountSession(db.Model):
+    token_hash = db.Column(db.String(64), primary_key=True)
+    account_id = db.Column(db.Integer, db.ForeignKey("account.id", ondelete="CASCADE"), nullable=False)
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+    account = db.relationship(Account, lazy="joined")
+
+
 class SessionRecord:
     id = db.Column(db.Integer, primary_key=True)
     session_id = db.Column(db.String(64), nullable=False, index=True)

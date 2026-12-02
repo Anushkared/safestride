@@ -59,13 +59,21 @@ npm.cmd --prefix frontend run build
 
 Open [SafeStride in Chrome](http://127.0.0.1:8080/). The same server serves the website and API, so a Codex or Vite preview isn't needed. Use the default relative `VITE_API_BASE=/api` when building for this server. To present without internet, start the command with `--demo` after the script path. You can use `--port 8081` to run that fallback alongside the real-data server.
 
+### Google Maps
+
+After finding routes in real-data mode, use **Open directions in Google Maps** to send the start, destination and travel mode to Google Maps. Google calculates its own directions between those points.
+
+To enable the embedded Google Maps basemap, enable billing and the **Map Tiles API** in Google Cloud. Create a browser API key restricted to the Map Tiles API and your site's HTTP referrers, such as `http://127.0.0.1:8080/*` and `http://127.0.0.1:5173/*` for local use. Set `VITE_GOOGLE_MAP_TILES_KEY` in your local root `.env` and rerun `npm run build` from `frontend`. Restart Vite if you use the development server. Vite includes this key in the browser bundle, so use a restricted browser key.
+
+SafeStride continues to calculate its own routes and show its existing evidence and shop overlays. OpenStreetMap is the default basemap and serves as the fallback if Google Maps is unavailable. Offline demo mode uses the illustrative map.
+
 ## Live data
 
-Set `DEMO_MODE=false` and restart Flask. In **Explore routes**, select **Try a Bengaluru walk** for a public example, or search, enter coordinates or pick two map points. Live walking works through Valhalla's pedestrian profile without an API key for light local testing. A configured `ORS_API_KEY` selects OpenRouteService first. A curated pedestrian network configured through `LOCAL_NETWORK_GEOJSON` takes precedence within its connected coverage. Configure your own routing and geocoding endpoints for heavier traffic.
+Set `DEMO_MODE=false` and restart Flask. In **Explore routes**, select **Try Bengaluru** or **Try Davanagere** for a public example, or search, enter coordinates or pick two map points. Live walking works through Valhalla's pedestrian profile without an API key for light local testing. A configured `ORS_API_KEY` selects OpenRouteService first. A curated pedestrian network configured through `LOCAL_NETWORK_GEOJSON` takes precedence within its connected coverage. Configure your own routing and geocoding endpoints for heavier traffic.
 
 Real mode supports walking, cycling, motorbikes and cabs. The app accepts endpoints up to 35 km apart for walking, 200 km for cycling, and 500 km for motorbikes and cabs, subject to routing-provider limits and network coverage. Cab uses the car route profile and returns a driving estimate. The offline demo supports walking.
 
-Mapped shops appear on the map with Open, Closed, or Hours unknown markers. The Open filter uses published weekly schedules and the shop's local time. Holiday, seasonal and other complex tags remain unknown. Shop pins show straight-line proximity. Longer trips check selected route sections, and the panel labels that coverage. The app refreshes map snapshots on demand and shows the data and retrieval timestamps when available. See [data sources](docs/DATA_SOURCES.md) for coverage and refresh intervals.
+Mapped shops appear in the **Along this route** panel with their hours status and distance from the route. The open filter uses published weekly schedules and the shop's local time. Holiday, seasonal and other complex tags remain unknown. Longer road trips check selected route sections, and the panel labels that coverage. See [data sources](docs/DATA_SOURCES.md) for coverage and refresh intervals.
 
 To download timestamped public samples of the data from the repository root:
 
@@ -74,6 +82,15 @@ To download timestamped public samples of the data from the repository root:
 ```
 
 Files are written to `backend/instance/public-data/`. The samples document the providers and their coverage. Live routing requests use each route's own location and cache.
+
+To refresh the central Bengaluru or Davanagere map and residential samples, run:
+
+```powershell
+.\.venv\Scripts\python.exe backend/download_public_data.py --city davanagere
+.\.venv\Scripts\python.exe backend/download_public_data.py --city bengaluru
+```
+
+In real mode, both example trips can use the downloaded OpenStreetMap snapshots for mapped streets, shops, residential buildings and facilities. SafeStride uses a snapshot directly if it was retrieved within the last day, reports OpenStreetMap data at most two days old, and covers the whole requested corridor. Otherwise it tries a live map lookup and can fall back to a covered snapshot with source data up to 30 days old, with an older-snapshot label. Route geometry comes from the routing provider.
 
 Deploy the Vite build behind HTTPS and proxy `/api` to the Flask backend on the same origin. Serve the SPA entry for client routes. Set `COOKIE_SECURE=true`, a persistent randomly generated `SECRET_KEY`, and `FRONTEND_ORIGIN` to the actual frontend origin if using cross-origin requests. Keep the SQLite database on a durable local volume. The built-in rate limiter and the short-lived save snapshot cache are process-local, so use one application process or add shared infrastructure before horizontal scaling.
 

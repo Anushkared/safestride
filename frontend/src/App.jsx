@@ -6,6 +6,7 @@ import Landing from './Landing';
 
 const Dashboard = lazy(() => import('./Dashboard'));
 const Tools = lazy(() => import('./Tools'));
+const Account = lazy(() => import('./Account'));
 const AppState = createContext(null);
 const defaults = {theme:'light', map_theme:'standard', night_mode:false, safety_preference:.5, max_detour:30, history_enabled:false, trusted_contact:''};
 export const useApp = () => useContext(AppState);
@@ -19,7 +20,7 @@ export function Disclaimer() {
 }
 
 function Header() {
-  const {prefs, updatePrefs, notify} = useApp();
+  const {account, prefs, updatePrefs, notify} = useApp();
   const [open, setOpen] = useState(false);
   const location = useLocation();
   const landing = location.pathname === '/';
@@ -35,16 +36,18 @@ function Header() {
       {landing && <><a href="#how" onClick={() => setOpen(false)}>How It Works</a><a href="#features" onClick={() => setOpen(false)}>Safety Features</a></>}
       {!landing && <><NavLink to="/saved"><Bookmark className="app-nav-icon" />Saved Routes</NavLink><NavLink to="/report">Report a Spot</NavLink><NavLink to="/settings">Settings</NavLink></>}
       <NavLink to="/about">About</NavLink>
+      <NavLink to="/account" className={landing ? 'home-account-nav' : undefined}>{account ? 'Account' : 'Log in'}</NavLink>
     </nav>
     <div className="header-actions"><button className="icon-button theme-button" type="button" onClick={toggleTheme} aria-label="Toggle theme">{prefs.theme === 'dark' ? <Sun /> : <Moon />}</button>
       <Link className="emergency-link" to="/emergency"><Radio /> <span>Emergency<span className="emergency-word"> Assistance</span></span></Link>
-      {landing && <Link to="/routes" className="button primary header-cta">Get Started</Link>}</div>
+      {landing && <Link to="/account" className="button primary header-cta">{account ? 'Account' : 'Log in'}</Link>}</div>
   </div></header>;
 }
 
 export default function App() {
   const [prefs, setPrefs] = useState(defaults);
   const [health, setHealth] = useState(null);
+  const [account, setAccount] = useState(undefined);
   const [toast, setToast] = useState(null);
   const location = useLocation();
   useEffect(() => { if (!location.hash) window.scrollTo(0, 0); }, [location.pathname, location.hash]);
@@ -57,7 +60,9 @@ export default function App() {
     if (results[1].status === 'fulfilled') setPrefs(results[1].value);
     setHealth(results[0].status === 'fulfilled' ? results[0].value : {error: true});
   }, []);
-  useEffect(() => { connect(); }, [connect]);
+  useEffect(() => {
+    connect().then(() => api('/account')).then(setAccount).catch(() => setAccount(null));
+  }, [connect]);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(null), 5500);
@@ -68,7 +73,13 @@ export default function App() {
     setPrefs(updated);
     return updated;
   };
-  return <AppState.Provider value={{prefs, health, updatePrefs, notify, connect}}>
+  const changeAccount = async (action, data) => {
+    const updated = await api('/account/' + action, {method:'POST', data});
+    setAccount(updated);
+    setPrefs(defaults);
+    await connect();
+  };
+  return <AppState.Provider value={{account, changeAccount, prefs, health, updatePrefs, notify, connect}}>
     <a href="#main" className="skip-link">Skip to content</a>
     <Header />
     {health?.mode === 'demo' && <div className="demo-banner"><span></span>DEMONSTRATION MODE — Illustrative data, not real-world safety information.</div>}
@@ -76,6 +87,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Landing />} />
         <Route path="/routes" element={<Dashboard />} />
+        <Route path="/account" element={<Account />} />
         {['saved','report','settings','emergency','about'].map(page => <Route key={page} path={'/' + page} element={<Tools page={page} key={page} />} />)}
         <Route path="*" element={<main id="main" className="page"><h1>Page unavailable</h1><Link to="/">Return to SafeStride</Link></main>} />
       </Routes>

@@ -1,9 +1,10 @@
 import time
 from datetime import timedelta
 
-from flask import Blueprint, current_app, jsonify, request, session
+from flask import Blueprint, current_app, g, jsonify, request
 from sqlalchemy.dialects.sqlite import insert
 
+from .accounts import authenticate, create_account, sign_out
 from .config import ALGORITHM_VERSION, DAY, DEFAULT_PREF, NAMES, NIGHT, REPORT_CATEGORIES
 from .models import (CommunityReports, RouteAnalysis, SavedRoutes, SearchHistory,
                      UserPreferences, db, iso, utc)
@@ -30,7 +31,7 @@ def mode():
 
 
 def mine(model):
-    return model.query.filter_by(session_id=session["sid"])
+    return model.query.filter_by(session_id=g.data_scope)
 
 
 def query_point():
@@ -70,6 +71,27 @@ def health():
                    report_categories=REPORT_CATEGORIES))
 
 
+@api.get("/account")
+def account_status():
+    return ok({"email": g.account.email} if g.account else None)
+
+
+@api.post("/account/register")
+def register_account():
+    return ok(create_account(body()), 201)
+
+
+@api.post("/account/login")
+def login_account():
+    return ok(authenticate(body()))
+
+
+@api.post("/account/logout")
+def logout_account():
+    sign_out()
+    return ok(None)
+
+
 @api.get("/locations/search")
 def search():
     query = label(request.args.get("q"), "search", 160)
@@ -94,7 +116,7 @@ def remember(result):
     now = time.monotonic()
     with lock:
         for route in result["routes"]:
-            key = (session["sid"], route["id"])
+            key = (g.data_scope, route["id"])
             snapshots[key] = (now, result["origin"], result["destination"], route)
             snapshots.move_to_end(key)
         while snapshots and (len(snapshots) > 200 or next(iter(snapshots.values()))[0] < now - 1200):
@@ -118,7 +140,7 @@ def analyse():
     result["preferences"] = {key: settings[key] for key in ("night_mode", "safety_preference", "max_detour")}
     for route in result["routes"]:
         values = {k: route[k] for k in ("observed_score", "ranking_score", "confidence", "data_coverage")}
-        values.update(session_id=session["sid"], route_id=route["id"], indicator_breakdown=route["indicators"],
+        values.update(session_id=g.data_scope, route_id=route["id"], indicator_breakdown=route["indicators"],
                       algorithm_version=ALGORITHM_VERSION, analysis_timestamp=utc())
         db.session.execute(insert(RouteAnalysis).values(**values).on_conflict_do_update(
             index_elements=["session_id", "route_id"], set_=values))
@@ -127,7 +149,7 @@ def analyse():
     if persisted and persisted.history_enabled and request.path == "/api/routes":
         newest = mine(SearchHistory).filter_by(mode=mode()).order_by(SearchHistory.id.desc()).first()
         if not newest or newest.origin_coordinates != origin["coordinates"] or newest.destination_coordinates != destination["coordinates"]:
-            db.session.add(SearchHistory(session_id=session["sid"], mode=mode(), origin_name=origin["name"], origin_coordinates=origin["coordinates"],
+            db.session.add(SearchHistory(session_id=g.data_scope, mode=mode(), origin_name=origin["name"], origin_coordinates=origin["coordinates"],
                                          destination_name=destination["name"], destination_coordinates=destination["coordinates"]))
             rows = mine(SearchHistory).order_by(SearchHistory.id.desc()).offset(30).all()
             for row in rows:
@@ -175,7 +197,7 @@ def manage_preferences():
     changes = body()
     result = validate_prefs(DEFAULT_PREF, changes)
     updated_at = utc()
-    values = dict(result, session_id=session["sid"], updated_at=updated_at)
+    values = dict(result, session_id=g.data_scope, updated_at=updated_at)
     updated = {key: result[key] for key in changes}
     db.session.execute(insert(UserPreferences).values(**values).on_conflict_do_update(
         index_elements=["session_id"], set_=dict(updated, updated_at=updated_at)))
@@ -207,14 +229,14 @@ def saved():
         raise ApiError("INVALID_ROUTE", "Select a route from the current analysis.")
     snapshots, lock = current_app.extensions["route_snapshots"]
     with lock:
-        entry = snapshots.get((session["sid"], route_id))
+        entry = snapshots.get((g.data_scope, route_id))
     if not entry or time.monotonic() - entry[0] >= 1200:
         raise ApiError("STALE_ANALYSIS", "Run a new analysis before saving this route.", 404)
     _, origin, destination, route = entry
     if mine(SavedRoutes).count() >= 100:
         raise ApiError("SAVED_ROUTE_LIMIT", "Delete a saved route before adding another.", 422)
     name = label(value.get("name", f'{origin["name"][:50]} to {destination["name"][:50]}'), "route name", 120)
-    item = SavedRoutes(session_id=session["sid"], route_name=name, route_geometry=route["geometry"],
+    item = SavedRoutes(session_id=g.data_scope, route_name=name, route_geometry=route["geometry"],
                        distance=route["distance_m"], duration=route["duration_s"],
                        analysis_snapshot=dict(origin=origin, destination=destination, mode=mode(), travel_mode=route.get("travel_mode", "walk"),
                                               analysed_at=route["analysis_timestamp"], observed_score=route["observed_score"],
@@ -246,7 +268,7 @@ def reports():
     rows = mine(CommunityReports).filter_by(mode=mode())
     if request.method == "GET":
         own = rows.order_by(CommunityReports.id.desc()).limit(100).all()
-        public = CommunityReports.query.filter(CommunityReports.mode == mode(), CommunityReports.session_id != session["sid"],
+        public = CommunityReports.query.filter(CommunityReports.mode == mode(), CommunityReports.session_id != g.data_scope,
                     CommunityReports.expires_at > utc(), CommunityReports.verification_status == "verified").limit(100)
         return ok([report_data(item, True) for item in own] + [report_data(item) for item in public])
     value = body()
@@ -257,7 +279,7 @@ def reports():
     description = label(value.get("description", ""), "description", 400, required=False)
     if rows.filter(CommunityReports.created_at > utc() - timedelta(minutes=10)).count() >= 4:
         raise ApiError("RATE_LIMIT", "Wait before submitting another report.", 429)
-    report = CommunityReports(session_id=session["sid"], mode=mode(), latitude=point[1], longitude=point[0],
+    report = CommunityReports(session_id=g.data_scope, mode=mode(), latitude=point[1], longitude=point[0],
                               category=category, description=description, expires_at=utc() + timedelta(days=30))
     db.session.add(report)
     db.session.commit()

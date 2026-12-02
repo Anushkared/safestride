@@ -1,9 +1,9 @@
-import {useEffect, useRef, useState} from 'react';
-import {CircleMarker, MapContainer, Marker, Polygon, Polyline, Popup, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl} from 'react-leaflet';
-import {divIcon} from 'leaflet';
+import {Fragment, useEffect, useRef, useState} from 'react';
+import {CircleMarker, MapContainer, Polygon, Polyline, Popup, TileLayer, useMapEvents, ZoomControl} from 'react-leaflet';
 import {Crosshair, Layers3, Maximize, Minimize, LocateFixed, MapPin} from 'lucide-react';
 import 'leaflet/dist/leaflet.css';
-import {shopStatusLabel} from './shopHours';
+import {useGoogleBasemap} from './googleMaps';
+import googleMapsLogo from './google-maps-attribution.png';
 
 const demoCenter = [12.9778, 77.5981];
 const liveCenter = [20.59, 78.96];
@@ -27,13 +27,8 @@ const roads = [
   }),
 ];
 const creek = [[12.970,77.580],[12.9747,77.589],[12.9731,77.594],[12.9734,77.599],[12.9723,77.603],[12.9733,77.613]];
-const colours = ['#138974','#6e7ea0','#8594a7'];
-const shopIcons = Object.fromEntries(['open','closed','unknown'].map(status => [status, divIcon({
-  className:'shop-pin shop-' + status, iconSize:[26,26],iconAnchor:[13,13],popupAnchor:[0,-13],
-  html:'<span aria-hidden="true"></span>',
-})]));
-
-function MapState({points, picking, onPick, onMap, current, demo, reportMode, focusedShop}) {
+const alternatives = ['var(--map-alternate)','var(--map-alternate-second)'];
+function MapState({points, picking, onPick, onMap, current, demo, reportMode}) {
   const map = useMapEvents({click: ({latlng}) => {
     if (picking && onPick) onPick([latlng.lng, latlng.lat]);
   }});
@@ -49,9 +44,6 @@ function MapState({points, picking, onPick, onMap, current, demo, reportMode, fo
     if (current && !points.length && !reportMode && !demo) map.setView(ll(current), 15);
   }, [map, current, points, reportMode, demo]);
   useEffect(() => {
-    if (focusedShop) map.setView(ll(focusedShop.coordinates), Math.max(map.getZoom(),16));
-  }, [map,focusedShop]);
-  useEffect(() => {
     if (!window.ResizeObserver) return;
     const observer = new ResizeObserver(() => map.invalidateSize({pan:false}));
     observer.observe(map.getContainer());
@@ -61,17 +53,14 @@ function MapState({points, picking, onPick, onMap, current, demo, reportMode, fo
 }
 
 export default function MapView({demo = false, muted = false, routes = [], selected, onSelect, origin, destination, current,
-  picking, onPick, reports = [], points = [], night, reportMode = false, facilities = [], shops = [], focusedShop}) {
+  picking, onPick, reports = [], points = [], reportMode = false}) {
   const [map, setMap] = useState(null);
+  const google = useGoogleBasemap(map, !demo);
   const [expanded, setExpanded] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
   const [tileError, setTileError] = useState(false);
-  const [layers, setLayers] = useState({facilities:true, lamps:false, lighting:true, reports:true});
-  const [shopFilter,setShopFilter] = useState('all');
+  const [showReports, setShowReports] = useState(true);
   const wrap = useRef(null);
-  useEffect(() => {
-    if (focusedShop) setShopFilter(filter => filter === focusedShop.status ? filter : 'all');
-  }, [focusedShop]);
   useEffect(() => {
     const sync = () => setExpanded(document.fullscreenElement === wrap.current);
     document.addEventListener('fullscreenchange', sync);
@@ -96,71 +85,60 @@ export default function MapView({demo = false, muted = false, routes = [], selec
     return () => window.removeEventListener('keydown', escape);
   }, [expanded]);
   const sorted = [...routes.filter(r => r.id !== selected?.id), ...routes.filter(r => r.id === selected?.id)];
-  const plottedFacilities = selected?.facilities || facilities;
-  const plottedShops = shops.filter(shop => shopFilter === 'all' || shopFilter === shop.status);
-  return <div className={'map-frame' + (expanded ? ' expanded' : '') + (muted ? ' map-muted' : '') + (picking ? ' picking' : '')} ref={wrap}>
+  return <div className={'map-frame' + (expanded ? ' expanded' : '') + (muted && !google.tiles ? ' map-muted' : '') + (picking ? ' picking' : '') +
+    (google.tiles ? ' google-basemap' : '')} ref={wrap}>
     <MapContainer center={demo ? demoCenter : liveCenter} zoom={demo ? 15 : 5} zoomControl={false} scrollWheelZoom={false}
       preferCanvas={false} className={'leaflet-shell' + (demo ? ' demo-map' : '')}>
       {demo ? <>
-        {greens.map((positions,i) => <Polygon key={i} positions={positions} pathOptions={{stroke:false,fillColor:'#c4dfcd',fillOpacity:.95,interactive:false}}/>)}
-        <Polyline positions={creek} pathOptions={{color:'#b9dadd',weight:14,opacity:1,interactive:false}}/>
-        {roads.map((positions,i) => <Polyline key={'base' + i} positions={positions} pathOptions={{color:'#d2ddd2',weight:11,opacity:1,interactive:false}}/>)}
-        {roads.map((positions,i) => <Polyline key={i} positions={positions} pathOptions={{color:'#f6faf4',weight:7,opacity:1,interactive:false}}/>)}
-        {routes.map(route => <Polyline key={'demo-path-' + route.id} positions={route.geometry.coordinates.map(ll)}
-          pathOptions={{color:'#fffffff0',weight:12,opacity:1,interactive:false}}/>)}
-      </> : <TileLayer url={tileUrl} attribution={tileAttribution} eventHandlers={{tileerror:() => setTileError(true), tileload:() => setTileError(false)}} />}
-      <MapState {...{points, picking, onPick, current, demo, reportMode, focusedShop}} onMap={setMap} />
+        {greens.map((positions,i) => <Polygon key={i} positions={positions} pathOptions={{stroke:false,fillColor:'var(--map-parks)',fillOpacity:.95,interactive:false}}/>)}
+        <Polyline positions={creek} pathOptions={{color:'var(--map-water)',weight:14,opacity:1,interactive:false}}/>
+        {roads.map((positions,i) => <Polyline key={'base' + i} positions={positions} pathOptions={{color:'var(--map-road-edge)',weight:11,opacity:1,interactive:false}}/>)}
+        {roads.map((positions,i) => <Polyline key={i} positions={positions} pathOptions={{color:'var(--map-road)',weight:7,opacity:1,interactive:false}}/>)}
+      </> : google.tiles ? <TileLayer key="google" url={google.tiles.url} keepBuffer={0} updateWhenIdle
+        eventHandlers={{tileerror:google.fallBack}}/> :
+        <TileLayer key="osm" url={tileUrl} attribution={tileAttribution} eventHandlers={{tileerror:() => setTileError(true), tileload:() => setTileError(false)}} />}
+      <MapState {...{points, picking, onPick, current, demo, reportMode}} onMap={setMap} />
       <ZoomControl position="bottomright" />
       {sorted.map(route => {
         const active = route.id === selected?.id;
         const positions = route.geometry.coordinates.map(ll);
         const handlers = {click: () => !picking && onSelect?.(route.id)};
-        return <Polyline key={route.id} positions={positions} pathOptions={{color:active ? colours[0] : colours[1 + routes.indexOf(route) % 2],
-          weight:active ? 8 : 6, opacity:active ? 1 : .8, lineCap:'round', dashArray:active ? null : '9 7'}}
-          eventHandlers={handlers} />;
+        return <Fragment key={route.id}>
+          {active && <Polyline positions={positions} pathOptions={{color:'var(--map-route-halo)',weight:12,opacity:.95,interactive:false}}/>}
+          <Polyline positions={positions} pathOptions={{color:active ? 'var(--map-route)' : alternatives[routes.indexOf(route) % 2],
+            weight:active ? 8 : 6, opacity:active ? 1 : .85, lineCap:'round', dashArray:active ? null : '9 7'}}
+            eventHandlers={handlers} />
+          {active && !picking && <Polyline positions={positions} className="route-flow" interactive={false}
+            pathOptions={{color:'var(--map-route-halo)',weight:2.5,lineCap:'round'}} />}
+        </Fragment>;
       })}
-      {night && layers.lighting && selected?.segments.filter(s => s.lighting !== 'lit').map((segment,i) =>
-        <Polyline key={i} positions={segment.coordinates.map(ll)} pathOptions={{color:segment.lighting === 'unlit' ? '#c66d09' : '#566275',
-          dashArray:segment.lighting === 'unknown' ? '5 8' : null, weight:5, interactive:false}}/>)}
-      {[[origin,'Starting point','#087e6d'],[destination,'Destination','#162b3d'],[current,'Current location','#4361d2']].map(([point,label,colour]) => point &&
+      {[[origin,'Starting point','var(--map-route)'],[destination,'Destination','var(--map-alternate)'],[current,'Current location','#4361d2']].map(([point,label,colour]) => point &&
         <CircleMarker key={label} center={ll(point.coordinates || point)} radius={8} pathOptions={{fillColor:colour,fillOpacity:1,color:'#fff',weight:3}}>
           <Popup><strong>{point.name || label}</strong><br/>{label}</Popup></CircleMarker>)}
-      {reportMode && points.map((point,i) => <CircleMarker key={i} center={ll(point)} radius={9} pathOptions={{fillColor:'#0f766e',fillOpacity:1,color:'#fff',weight:3}} />)}
-      {layers.facilities && plottedFacilities.map((item,i) => <CircleMarker key={i} center={ll(item.coordinates)} radius={6}
-        pathOptions={{fillColor:item.kind === 'police' ? '#4268a2' : '#bd4e54',fillOpacity:1,color:'#fff',weight:2}}>
-        <Popup><strong>{item.name}</strong><br/>{item.kind} · {item.proximity_m} m straight-line proximity<br/>Availability unverified</Popup>
-      </CircleMarker>)}
-      {layers.lamps && selected?.lamps.map((position,i) => <CircleMarker key={i} center={ll(position)} radius={4}
-        pathOptions={{fillColor:'#ffd15f',fillOpacity:1,color:'#956215',weight:1}}><Popup>Mapped street lamp · operation unverified</Popup></CircleMarker>)}
-      {plottedShops.map(shop => <Marker key={shop.id} position={ll(shop.coordinates)} icon={shopIcons[shop.status]}
-        title={shop.name + ' · ' + shopStatusLabel(shop.status)} riseOnHover>
-        {shop.id === focusedShop?.id && <Tooltip permanent direction="top">{shop.name}</Tooltip>}
-        <Popup><strong>{shop.name}</strong><br/>{shopStatusLabel(shop.status)} · {shop.distance_m} m from route
-          {shop.hours && <><br/>Published hours: {shop.hours}</>}</Popup>
-      </Marker>)}
-      {layers.reports && reports.filter(report => !['expired','rejected'].includes(report.status)).map(report =>
+      {reportMode && points.map((point,i) => <CircleMarker key={i} center={ll(point)} radius={9} pathOptions={{fillColor:'var(--map-route)',fillOpacity:1,color:'#fff',weight:3}} />)}
+      {reportMode && showReports && reports.filter(report => !['expired','rejected'].includes(report.status)).map(report =>
         <CircleMarker key={report.id} center={ll(report.coordinates)} radius={6} pathOptions={{fillColor:'#be741c',fillOpacity:1,color:'#fff',weight:2}}>
           <Popup><strong>{report.category}</strong><br/>{report.status === 'verified' ? 'Verified community report' : 'Unverified community report'}</Popup>
         </CircleMarker>)}
     </MapContainer>
-    <div className="map-label"><MapPin size={16}/>{picking ? 'Click the map to place a point' : demo ? 'Illustrative district' : 'Route map'}</div>
-    {shops.length > 0 && <button type="button" className="map-shop-filter" aria-pressed={shopFilter === 'open'}
-      onClick={() => setShopFilter(shopFilter === 'open' ? 'all' : 'open')}>Open shops only</button>}
+    <div className="map-label"><MapPin size={16}/>{picking ? 'Click the map to place a point' : demo ? 'Illustrative district' : google.tiles ? 'Google Maps' : 'Route map'}</div>
     <div className="map-tools">
-      <button type="button" className="map-button" onClick={() => setLayersOpen(!layersOpen)} aria-label="Map layers" aria-expanded={layersOpen}><Layers3 size={19}/></button>
+      {reportMode && <button type="button" className="map-button" onClick={() => setLayersOpen(!layersOpen)} aria-label="Map layers" aria-expanded={layersOpen}><Layers3 size={19}/></button>}
       <button type="button" className="map-button" onClick={recenter} aria-label="Fit route bounds"><Crosshair size={19}/></button>
       <button type="button" className="map-button" onClick={fullscreen} aria-label={expanded ? 'Exit fullscreen' : 'Fullscreen map'}>{expanded ? <Minimize size={19}/> : <Maximize size={19}/>}</button>
-      {layersOpen && <div className="layer-menu">{shops.length > 0 && <label>Shops
-        <select aria-label="Shop map filter" value={shopFilter} onChange={event => setShopFilter(event.target.value)}>
-          <option value="all">All mapped</option><option value="open">Open by hours</option><option value="closed">Closed by hours</option><option value="unknown">Unknown hours</option><option value="hidden">Hide shops</option>
-        </select></label>}{[['facilities','Emergency facilities'],['lamps','Mapped street lamps'],['lighting','Night lighting overlay'],['reports','Community reports']].map(([key,name]) =>
-        <label key={key}><input type="checkbox" checked={layers[key]} onChange={event => setLayers({...layers,[key]:event.target.checked})}/>{name}</label>)}</div>}
+      {reportMode && layersOpen && <div className="layer-menu"><label>
+        <input type="checkbox" checked={showReports} onChange={event => setShowReports(event.target.checked)}/> Community reports
+      </label></div>}
     </div>
-    <div className="map-legend">
+    <div className="map-bottom">
+    {routes.length > 0 && <div className="map-legend">
       <span><i className="legend-selected"></i>Selected</span><span><i className="legend-alternate"></i>Alternative</span>
-      {night && <><span><i className="legend-unlit"></i>Mapped unlit</span><span><i className="legend-unknown"></i>Unknown lighting</span></>}
-      {shops.length > 0 && shopFilter !== 'hidden' && <><span><i className="legend-shop open"/>Open by hours</span><span><i className="legend-shop closed"/>Closed by hours</span><span><i className="legend-shop unknown"/>Hours unknown</span></>}
+    </div>}
+    {google.tiles && <div className="google-map-credits">
+      <img src={googleMapsLogo} alt="Google Maps"/><span>{google.tiles.copyright}</span>
+    </div>}
     </div>
-    {tileError && !demo && <div className="map-tile-error" role="status"><LocateFixed size={16}/> Base map tiles are temporarily unavailable.</div>}
+    {!demo && !google.tiles && (tileError || google.failed) && <div className="map-tile-error" role="status"><LocateFixed size={16}/>
+      {tileError ? 'Base map tiles are temporarily unavailable.' : 'Google Maps unavailable. Showing OpenStreetMap.'}</div>}
   </div>;
 }
